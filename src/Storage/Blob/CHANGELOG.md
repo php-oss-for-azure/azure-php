@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-No user-facing changes since `2.3.1`.
+### Added
+
+- Added user delegation SAS support for clients that authenticate with Microsoft Entra ID: `BlobServiceClient::getUserDelegationKey()` and `getUserDelegationKeyAsync()` return a `UserDelegationKey`, and `BlobClient::generateUserDelegationSasUri()`, `BlobContainerClient::generateUserDelegationSasUri()` and `BlobSasBuilder::buildWithUserDelegationKey()` sign a SAS with it.
 
 ## 2.3.1
 

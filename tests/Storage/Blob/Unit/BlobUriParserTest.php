@@ -87,4 +87,20 @@ final class BlobUriParserTest extends TestCase
 
         BlobUriParserHelper::getBlobName($uri);
     }
+
+    #[Test]
+    public function get_account_name_works(): void
+    {
+        $uri = new Uri('https://testing.blob.core.windows.net/container/blob');
+
+        self::assertSame('testing', BlobUriParserHelper::getAccountName($uri));
+    }
+
+    #[Test]
+    public function get_account_name_works_for_dev_account(): void
+    {
+        $uri = new Uri('http://127.0.0.1:10000/devstoreaccount1/container/blob');
+
+        self::assertSame('devstoreaccount1', BlobUriParserHelper::getAccountName($uri));
+    }
 }
