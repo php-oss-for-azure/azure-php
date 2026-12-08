@@ -13,7 +13,7 @@ import EntraIdAuthorizePage from '@site/src/components/docs/authorize/EntraIdAut
   dataContributorRole="Storage Blob Data Contributor"
   dataReaderRole="Storage Blob Data Reader"
   notes={[
-    "Token-based credentials cannot generate SAS URLs in this SDK (`canGenerateSasUri()` returns `false`).",
+    "Token-based credentials cannot generate service or account SAS URLs (`canGenerateSasUri()` returns `false`). Generate a user delegation SAS with `getUserDelegationKey()` and `generateUserDelegationSasUri()` instead.",
     'For SAS-based workflows, use access keys instead.',
   ]}
 />

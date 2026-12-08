@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace AzureOss\Storage\Blob\Sas;
 
+use AzureOss\Storage\Blob\BlobServiceClient;
 use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Common\ApiVersion;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
 use AzureOss\Storage\Common\Helpers\DateHelper;
@@ -206,31 +208,19 @@ final class BlobSasBuilder
     {
         $this->validateState();
 
-        $signedStart = $this->startsOn !== null ? DateHelper::formatAs8601Zulu($this->startsOn) : null;
-        $signedExpiry = DateHelper::formatAs8601Zulu($this->expiresOn);
-        $signedResource = match (true) {
-            $this->blobName === null => 'c',
-            $this->blobVersionId !== null => 'bv',
-            $this->snapshot !== null => 'bs',
-            default => 'b',
-        };
-        $signedIp = $this->ipRange !== null ? (string) $this->ipRange : null;
-        $signedProtocol = $this->protocol?->value;
-        $signedVersion = $this->version ?? ApiVersion::latestGA()->value;
-        $signedSnapshotOrVersion = $this->snapshot ?? $this->blobVersionId;
-        $canonicalizedResource = $this->getCanonicalizedResource($sharedKeyCredential->accountName);
+        $values = $this->signedValues();
 
         $stringToSign = [
             $this->permissions,
-            $signedStart,
-            $signedExpiry,
-            $canonicalizedResource,
+            $values['st'],
+            $values['se'],
+            $this->getCanonicalizedResource($sharedKeyCredential->accountName),
             $this->identifier,
-            $signedIp,
-            $signedProtocol,
-            $signedVersion,
-            $signedResource,
-            $signedSnapshotOrVersion,
+            $values['sip'],
+            $values['spr'],
+            $values['sv'],
+            $values['sr'],
+            $values['snapshotOrVersion'],
             $this->encryptionScope,
             $this->cacheControl,
             $this->contentDisposition,
@@ -243,16 +233,120 @@ final class BlobSasBuilder
 
         $signature = urlencode($sharedKeyCredential->computeHMACSHA256($stringToSign));
 
+        return $this->buildQuery($values, $signature, ['si' => $this->identifier]);
+    }
+
+    /**
+     * Signs and returns a user delegation SAS query string without a leading question mark.
+     *
+     * A user delegation SAS is secured with Microsoft Entra ID credentials instead of the account key.
+     *
+     * @param  UserDelegationKey  $userDelegationKey  Key returned by {@see BlobServiceClient::getUserDelegationKey()}.
+     * @param  string  $accountName  Name of the storage account that issued the key.
+     *
+     * @throws UnableToGenerateSasException
+     */
+    public function buildWithUserDelegationKey(UserDelegationKey $userDelegationKey, string $accountName): string
+    {
+        if ($this->identifier !== null) {
+            throw new UnableToGenerateSasException('A user delegation SAS cannot use a stored access policy identifier.');
+        }
+
+        $this->validateState();
+
+        $values = $this->signedValues();
+        $signedKeyStart = DateHelper::formatAs8601Zulu($userDelegationKey->signedStartsOn);
+        $signedKeyExpiry = DateHelper::formatAs8601Zulu($userDelegationKey->signedExpiresOn);
+
+        // Field order of the user delegation string-to-sign; the empty fields are features this builder does not set.
+        $stringToSign = [
+            $this->permissions,
+            $values['st'],
+            $values['se'],
+            $this->getCanonicalizedResource($accountName),
+            $userDelegationKey->signedObjectId,
+            $userDelegationKey->signedTenantId,
+            $signedKeyStart,
+            $signedKeyExpiry,
+            $userDelegationKey->signedService,
+            $userDelegationKey->signedVersion,
+            null, // signed authorized object ID
+            null, // signed unauthorized object ID
+            null, // signed correlation ID
+            $userDelegationKey->signedDelegatedUserTenantId,
+            null, // signed delegated user object ID
+            $values['sip'],
+            $values['spr'],
+            $values['sv'],
+            $values['sr'],
+            $values['snapshotOrVersion'],
+            $this->encryptionScope,
+            null, // signed request headers
+            null, // signed request query parameters
+            $this->cacheControl,
+            $this->contentDisposition,
+            $this->contentEncoding,
+            $this->contentLanguage,
+            $this->contentType,
+        ];
+        $stringToSign = array_map(fn ($str) => urldecode($str ?? ''), $stringToSign);
+        $stringToSign = implode("\n", $stringToSign);
+
+        $key = base64_decode($userDelegationKey->value, true);
+        if ($key === false) {
+            throw new UnableToGenerateSasException('The user delegation key value is not valid Base64.');
+        }
+
+        $signature = urlencode(base64_encode(hash_hmac('sha256', $stringToSign, $key, true)));
+
+        return $this->buildQuery($values, $signature, [
+            'skoid' => $userDelegationKey->signedObjectId,
+            'sktid' => $userDelegationKey->signedTenantId,
+            'skt' => $signedKeyStart,
+            'ske' => $signedKeyExpiry,
+            'sks' => $userDelegationKey->signedService,
+            'skv' => $userDelegationKey->signedVersion,
+            'skdutid' => $userDelegationKey->signedDelegatedUserTenantId,
+        ]);
+    }
+
+    /**
+     * @return array{st: ?string, se: string, sv: string, sr: string, sip: ?string, spr: ?string, snapshotOrVersion: ?string}
+     */
+    private function signedValues(): array
+    {
+        return [
+            'st' => $this->startsOn !== null ? DateHelper::formatAs8601Zulu($this->startsOn) : null,
+            'se' => DateHelper::formatAs8601Zulu($this->expiresOn),
+            'sv' => $this->version ?? ApiVersion::latestGA()->value,
+            'sr' => match (true) {
+                $this->blobName === null => 'c',
+                $this->blobVersionId !== null => 'bv',
+                $this->snapshot !== null => 'bs',
+                default => 'b',
+            },
+            'sip' => $this->ipRange !== null ? (string) $this->ipRange : null,
+            'spr' => $this->protocol?->value,
+            'snapshotOrVersion' => $this->snapshot ?? $this->blobVersionId,
+        ];
+    }
+
+    /**
+     * @param  array{st: ?string, se: string, sv: string, sr: string, sip: ?string, spr: ?string, snapshotOrVersion: ?string}  $values
+     * @param  array<string, ?string>  $credentialParameters
+     */
+    private function buildQuery(array $values, string $signature, array $credentialParameters): string
+    {
         return Query::build(array_filter([
-            'st' => $signedStart,
-            'se' => $signedExpiry,
-            'sv' => $signedVersion,
-            'sr' => $signedResource,
-            'sip' => $signedIp,
+            'st' => $values['st'],
+            'se' => $values['se'],
+            'sv' => $values['sv'],
+            'sr' => $values['sr'],
+            'sip' => $values['sip'],
             'sig' => $signature,
-            'spr' => $signedProtocol,
+            'spr' => $values['spr'],
             'sp' => $this->permissions,
-            'si' => $this->identifier,
+            ...$credentialParameters,
             'rscc' => $this->cacheControl,
             'rscd' => $this->contentDisposition,
             'rsce' => $this->contentEncoding,

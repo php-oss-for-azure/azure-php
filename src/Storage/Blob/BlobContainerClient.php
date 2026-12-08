@@ -28,6 +28,7 @@ use AzureOss\Storage\Blob\Models\PublicAccessType;
 use AzureOss\Storage\Blob\Models\RequestConditionSet;
 use AzureOss\Storage\Blob\Models\SetContainerMetadataOptions;
 use AzureOss\Storage\Blob\Models\TaggedBlob;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Responses\FindBlobsByTagBody;
 use AzureOss\Storage\Blob\Responses\ListBlobsResponseBody;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
@@ -382,19 +383,43 @@ final class BlobContainerClient
             throw new UnableToGenerateSasException;
         }
 
+        return $this->withSas($this->sasBuilderForContainer($blobSasBuilder)->build($this->credential));
+    }
+
+    /**
+     * Generates a URI for this container containing a user delegation SAS query string.
+     *
+     * Works with any credential: the user delegation key, not the client, signs the SAS.
+     *
+     * @throws UnableToGenerateSasException When the builder is missing required signing state.
+     */
+    public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
+    {
+        return $this->withSas(
+            $this->sasBuilderForContainer($blobSasBuilder)->buildWithUserDelegationKey(
+                $userDelegationKey,
+                BlobUriParserHelper::getAccountName($this->uri),
+            ),
+        );
+    }
+
+    private function sasBuilderForContainer(BlobSasBuilder $blobSasBuilder): BlobSasBuilder
+    {
         $builder = clone $blobSasBuilder;
 
         if (StorageUriParserHelper::isDevelopmentUri($this->uri)) {
             $builder->setProtocol(SasProtocol::HTTPS_AND_HTTP);
         }
 
-        $sas = $builder
+        return $builder
             ->setContainerName($this->containerName)
             ->setBlobName(null)
             ->setSnapshot(null)
-            ->setBlobVersionId(null)
-            ->build($this->credential);
+            ->setBlobVersionId(null);
+    }
 
+    private function withSas(string $sas): UriInterface
+    {
         return $this->uri->withQuery(Query::build([
             ...Query::parse($this->uri->getQuery()),
             ...Query::parse($sas),

@@ -33,4 +33,4 @@ azure-oss/storage is the core Azure Blob Storage SDK for PHP.
 
 ## Notes
 
-- Token-based authentication cannot generate SAS URLs in this SDK. Use shared key credentials for SAS-based workflows.
+- Token-based authentication cannot generate service or account SAS URLs (`canGenerateSasUri()` returns `false`). Generate a user delegation SAS with `generateUserDelegationSasUri()` instead.
