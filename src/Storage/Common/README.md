@@ -56,6 +56,29 @@ $sas = AccountSasBuilder::new()
 echo $sas;
 ```
 
+## HTTP client options
+
+Pass `HttpClientOptions` through the options of a service client to configure timeouts, TLS verification, and retries:
+
+```php
+use AzureOss\Storage\Blob\BlobServiceClient;
+use AzureOss\Storage\Blob\Models\BlobServiceClientOptions;
+use AzureOss\Storage\Common\Middleware\HttpClientOptions;
+
+$service = BlobServiceClient::fromConnectionString(
+    getenv('AZURE_STORAGE_CONNECTION_STRING'),
+    new BlobServiceClientOptions(
+        new HttpClientOptions(
+            maxRetryAttempts: 3, // 0 disables retries
+        ),
+    ),
+);
+```
+
+Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 10 times by default, with an increasing delay between attempts.
+
+The retry limit does not limit the total time of an operation. Configure `timeout` and `connectTimeout` separately; they apply to each attempt.
+
 ## Features
 
 - Shared key authentication primitives for Azure Storage

@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-No user-facing changes since `2.2.1`.
+### Added
+
+- Added `maxRetryAttempts` to `HttpClientOptions` to limit or disable automatic retries. The default is unchanged.
 
 ## 2.2.1
 
