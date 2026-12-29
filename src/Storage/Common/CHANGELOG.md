@@ -5,6 +5,7 @@
 ### Added
 
 - Added `maxRetryAttempts` to `HttpClientOptions` to limit or disable automatic retries.
+- Added an internal `RequestSigner`, implemented by the shared key and Microsoft Entra ID authorization middleware, for signing Blob Batch sub-requests. The HTTP client and the sub-requests share one signer, so a Microsoft Entra ID token is fetched once per batch.
 
 ### Changed
 
