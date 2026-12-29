@@ -10,7 +10,7 @@ namespace AzureOss\Storage\Common\Middleware;
 final readonly class HttpClientOptions
 {
     /**
-     * @param  int|null  $maxRetryAttempts  Retries after the initial request. 0 disables them; null keeps the default of 10.
+     * @param  int|null  $maxRetryAttempts  Retries after the initial request. 0 disables them; null keeps the default of 5.
      *
      * @throws \InvalidArgumentException When $maxRetryAttempts is negative.
      */

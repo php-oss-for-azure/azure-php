@@ -62,7 +62,7 @@ final class HttpClientOptionsTest extends TestCase
     {
         yield 'retries disabled' => [0, 1];
         yield 'two retries' => [2, 3];
-        yield 'middleware default' => [null, 11];
+        yield 'default' => [null, 6];
     }
 
     #[Test]
@@ -102,6 +102,21 @@ final class HttpClientOptionsTest extends TestCase
     }
 
     #[Test]
+    public function retry_delay_doubles_from_800_milliseconds_by_default(): void
+    {
+        $delays = [];
+        $client = $this->createClient(null, static function (RequestInterface $request, array $options) use (&$delays): PromiseInterface {
+            $delays[] = $options['delay'] ?? null;
+
+            return Create::promiseFor(new Response(503));
+        });
+
+        $this->send($client);
+
+        self::assertSame([null, 800, 1600, 3200, 6400, 12800], $delays);
+    }
+
+    #[Test]
     public function successful_response_stops_retries(): void
     {
         $requests = 0;
@@ -132,7 +147,7 @@ final class HttpClientOptionsTest extends TestCase
     /**
      * Uses the real middleware with a fake network handler, which ignores retry delays.
      *
-     * @param  \Closure(RequestInterface): PromiseInterface  $handler
+     * @param  \Closure(RequestInterface, array<string, mixed>): PromiseInterface  $handler
      */
     private function createClient(?int $maxRetryAttempts, \Closure $handler): Client
     {

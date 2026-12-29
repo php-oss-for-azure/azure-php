@@ -4,7 +4,11 @@
 
 ### Added
 
-- Added the `max_retry_attempts` disk option to limit or disable automatic retries. The default is unchanged.
+- Added the `max_retry_attempts` disk option to limit or disable automatic retries.
+
+### Changed
+
+- With the matching `azure-oss/storage-common` release, retryable requests are retried up to 5 times instead of 10, with shorter delays. A request that keeps failing now gives up after about 25 seconds of waiting instead of about 83.
 
 ## 2.2.1
 

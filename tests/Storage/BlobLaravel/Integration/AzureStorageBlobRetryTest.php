@@ -40,7 +40,7 @@ final class AzureStorageBlobRetryTest extends TestCase
     {
         yield 'retries disabled' => [['max_retry_attempts' => 0], 1];
         yield 'two retries' => [['max_retry_attempts' => 2], 3];
-        yield 'default' => [[], 11];
+        yield 'default' => [[], 6];
     }
 
     /**

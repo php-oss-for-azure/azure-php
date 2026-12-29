@@ -43,7 +43,7 @@ $disk->delete('docs/hello-moved.txt');
 
 ## Retries
 
-Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 10 times by default, with an increasing delay between attempts. Set `max_retry_attempts` on the disk to change the limit:
+Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 5 times by default. The delay doubles after each attempt, starting at 0.8 seconds, so a request that keeps failing gives up after about 25 seconds plus the time of the attempts themselves. Set `max_retry_attempts` on the disk to change the limit:
 
 ```php
 'azure' => [

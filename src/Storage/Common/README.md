@@ -75,7 +75,7 @@ $service = BlobServiceClient::fromConnectionString(
 );
 ```
 
-Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 10 times by default, with an increasing delay between attempts.
+Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 5 times by default. The delay doubles after each attempt, starting at 0.8 seconds, so a request that keeps failing gives up after about 25 seconds plus the time of the attempts themselves.
 
 The retry limit does not limit the total time of an operation. Configure `timeout` and `connectTimeout` separately; they apply to each attempt.
 

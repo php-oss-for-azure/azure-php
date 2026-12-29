@@ -4,7 +4,11 @@
 
 ### Added
 
-- Added `maxRetryAttempts` to `HttpClientOptions` to limit or disable automatic retries. The default is unchanged.
+- Added `maxRetryAttempts` to `HttpClientOptions` to limit or disable automatic retries.
+
+### Changed
+
+- Retryable requests are now retried up to 5 times instead of 10, with an exponential delay starting at 0.8 seconds instead of a linear one starting at 1.5 seconds. A request that keeps failing now gives up after about 25 seconds of waiting instead of about 83. This matches the defaults of the Azure SDK for .NET storage clients. Set `maxRetryAttempts` to change the limit.
 
 ## 2.2.1
 
