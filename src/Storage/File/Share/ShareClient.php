@@ -12,7 +12,6 @@ use AzureOss\Storage\File\Share\Exceptions\UnableToGenerateSasException;
 use AzureOss\Storage\File\Share\Helpers\ShareUriParserHelper;
 use AzureOss\Storage\File\Share\Models\ShareClientOptions;
 use AzureOss\Storage\File\Share\Models\ShareDirectoryClientOptions;
-use AzureOss\Storage\File\Share\Models\UserDelegationKey;
 use AzureOss\Storage\File\Share\Sas\ShareSasBuilder;
 use GuzzleHttp\Psr7\Query;
 use Psr\Http\Message\UriInterface;
@@ -83,37 +82,6 @@ final readonly class ShareClient
             ->setShareName($this->shareName)
             ->setFilePath(null)
             ->build($this->credential);
-
-        return $this->uri->withQuery(Query::build([
-            ...Query::parse($this->uri->getQuery()),
-            ...Query::parse($sas),
-        ]));
-    }
-
-    /**
-     * Generates a URI for this share containing a user delegation SAS query string.
-     *
-     * Works with any credential: the user delegation key, not the client, signs the SAS.
-     *
-     * @throws UnableToGenerateSasException When the builder is missing required signing state, or the URI does not name
-     *                                      the storage account, as with a custom domain. Sign such a SAS with
-     *                                      {@see ShareSasBuilder::buildWithUserDelegationKey()}.
-     */
-    public function generateUserDelegationSasUri(ShareSasBuilder $shareSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
-    {
-        $accountName = StorageUriParserHelper::getAccountName($this->uri, 'file')
-            ?? throw new UnableToGenerateSasException('The storage account name cannot be read from the client URI.');
-
-        $builder = clone $shareSasBuilder;
-
-        if (StorageUriParserHelper::isDevelopmentUri($this->uri)) {
-            $builder->setProtocol(SasProtocol::HTTPS_AND_HTTP);
-        }
-
-        $sas = $builder
-            ->setShareName($this->shareName)
-            ->setFilePath(null)
-            ->buildWithUserDelegationKey($userDelegationKey, $accountName);
 
         return $this->uri->withQuery(Query::build([
             ...Query::parse($this->uri->getQuery()),
