@@ -14,6 +14,7 @@ final class KeyInfoBody
     public function __construct(
         public readonly ?\DateTimeInterface $startsOn,
         public readonly \DateTimeInterface $expiresOn,
+        public readonly ?string $delegatedUserTenantId = null,
     ) {}
 
     public function toXml(): \SimpleXMLElement
@@ -25,6 +26,10 @@ final class KeyInfoBody
         }
 
         $xml->addChild('Expiry', DateHelper::formatAs8601Zulu($this->expiresOn));
+
+        if ($this->delegatedUserTenantId !== null) {
+            $xml->addChild('DelegatedUserTid', $this->delegatedUserTenantId);
+        }
 
         return $xml;
     }

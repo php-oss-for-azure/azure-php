@@ -6,6 +6,7 @@ namespace AzureOss\Tests\Storage\Blob\Unit;
 
 use AzureOss\Storage\Blob\BlobClient;
 use AzureOss\Storage\Blob\BlobContainerClient;
+use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
 use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
 use GuzzleHttp\Psr7\Query;
@@ -62,6 +63,38 @@ final class UserDelegationSasUriTest extends TestCase
         $query = Query::parse($blob->generateUserDelegationSasUri($this->builder(), $this->key())->getQuery());
 
         self::assertSame('https,http', $query['spr'] ?? null);
+    }
+
+    #[Test]
+    public function secondary_endpoint_is_signed_for_the_account(): void
+    {
+        $blob = new BlobClient(new Uri('https://acct-secondary.blob.core.windows.net/cont/abc.mp4'));
+
+        self::assertEquals(
+            Query::parse($this->builder()->setContainerName('cont')->setBlobName('abc.mp4')->buildWithUserDelegationKey($this->key(), 'acct')),
+            Query::parse($blob->generateUserDelegationSasUri($this->builder(), $this->key())->getQuery()),
+        );
+    }
+
+    #[Test]
+    public function custom_domain_cannot_name_the_account(): void
+    {
+        $container = new BlobContainerClient(new Uri('https://files.example.com/cont'));
+
+        $this->expectException(UnableToGenerateSasException::class);
+        $this->expectExceptionMessage('The storage account name cannot be read from the client URI.');
+
+        $container->generateUserDelegationSasUri($this->builder(), $this->key());
+    }
+
+    #[Test]
+    public function container_client_creates_its_parent_service_client(): void
+    {
+        $service = (new BlobContainerClient(new Uri('https://acct.blob.core.windows.net/cont?sv=2026-06-06&sig=abc')))->getParentBlobServiceClient();
+        $development = (new BlobContainerClient(new Uri('http://127.0.0.1:10000/devstoreaccount1/cont')))->getParentBlobServiceClient();
+
+        self::assertSame('https://acct.blob.core.windows.net/?sv=2026-06-06&sig=abc', (string) $service->uri);
+        self::assertSame('http://127.0.0.1:10000/devstoreaccount1/', (string) $development->uri);
     }
 
     private function builder(): BlobSasBuilder

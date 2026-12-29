@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-No user-facing changes since `0.2.1`.
+### Added
+
+- Added user delegation SAS support for clients that authenticate with Microsoft Entra ID: `ShareServiceClient::getUserDelegationKey()` and `getUserDelegationKeyAsync()` take `ShareGetUserDelegationKeyOptions` and return a `UserDelegationKey`, and `ShareClient::generateUserDelegationSasUri()`, `ShareFileClient::generateUserDelegationSasUri()` and `ShareSasBuilder::buildWithUserDelegationKey()` sign a SAS with it. A user delegation SAS requires service version `2025-07-05` or later.
+- Added `ShareSasBuilder::setDelegatedUserObjectId()` for user delegation SAS.
+- Added `ShareStorageException` for error responses of the service.
+
+### Changed
+
+- Requires `azure-oss/storage-common` `^2.3`.
+- `ShareSasBuilder` now throws `UnableToGenerateSasException` when a signed value contains a line break.
 
 ## 0.2.1
 

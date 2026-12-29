@@ -121,7 +121,8 @@ Token-based credentials require either `endpoint` **or** `account_name` (and opt
 
 #### Notes
 
-- Token-based credentials do not support SAS URL generation in this driver, so `temporaryUrl()` is not available (`providesTemporaryUrls()` returns `false`).
+- With token-based credentials, `temporaryUrl()` and `temporaryUploadUrl()` sign a user delegation SAS, valid for at most 7 days. The identity needs a role that can request a user delegation key, such as Storage Blob Data Contributor or Storage Blob Delegator.
+- `url()` on a non-public container signs a URL for 1000 years, which needs a shared key. With token-based credentials, set `is_public_container` or use `temporaryUrl()`.
 - To override the cloud authority (e.g. sovereign clouds), set `authority_host` (defaults to `login.microsoftonline.com`).
 
 ### Custom domains and Azure Front Door

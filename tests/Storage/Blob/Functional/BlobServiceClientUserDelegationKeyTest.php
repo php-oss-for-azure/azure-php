@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AzureOss\Tests\Storage\Blob\Functional;
 
 use AzureOss\Storage\Blob\BlobServiceClient;
+use AzureOss\Storage\Blob\Models\BlobGetUserDelegationKeyOptions;
 use GuzzleHttp\Psr7\Query;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -33,10 +34,10 @@ final class BlobServiceClientUserDelegationKeyTest extends TestCase
     {
         $this->enqueueKeyResponse();
 
-        $key = $this->service->getUserDelegationKey(
-            new \DateTimeImmutable('2026-11-27T10:00:00Z'),
-            new \DateTimeImmutable('2026-11-27T11:00:00Z'),
-        );
+        $key = $this->service->getUserDelegationKey(new BlobGetUserDelegationKeyOptions(
+            expiresOn: new \DateTimeImmutable('2026-11-27T11:00:00Z'),
+            startsOn: new \DateTimeImmutable('2026-11-27T10:00:00Z'),
+        ));
 
         $requests = Server::received();
         self::assertCount(1, $requests);
@@ -49,6 +50,7 @@ final class BlobServiceClientUserDelegationKeyTest extends TestCase
         self::assertSame('KeyInfo', $body->getName());
         self::assertSame('2026-11-27T10:00:00Z', (string) $body->Start);
         self::assertSame('2026-11-27T11:00:00Z', (string) $body->Expiry);
+        self::assertFalse(isset($body->DelegatedUserTid));
 
         self::assertSame('11111111-1111-1111-1111-111111111111', $key->signedObjectId);
         self::assertSame('a2V5', $key->value);
@@ -59,11 +61,25 @@ final class BlobServiceClientUserDelegationKeyTest extends TestCase
     {
         $this->enqueueKeyResponse();
 
-        $this->service->getUserDelegationKey(null, new \DateTimeImmutable('2026-11-27T11:00:00Z'));
+        $this->service->getUserDelegationKey(new BlobGetUserDelegationKeyOptions(new \DateTimeImmutable('2026-11-27T11:00:00Z')));
 
         $body = new \SimpleXMLElement((string) Server::received()[0]->getBody());
         self::assertFalse(isset($body->Start));
         self::assertSame('2026-11-27T11:00:00Z', (string) $body->Expiry);
+    }
+
+    #[Test]
+    public function it_requests_a_key_for_a_delegated_user_tenant(): void
+    {
+        $this->enqueueKeyResponse();
+
+        $this->service->getUserDelegationKey(new BlobGetUserDelegationKeyOptions(
+            expiresOn: new \DateTimeImmutable('2026-11-27T11:00:00Z'),
+            delegatedUserTenantId: '33333333-3333-3333-3333-333333333333',
+        ));
+
+        $body = new \SimpleXMLElement((string) Server::received()[0]->getBody());
+        self::assertSame('33333333-3333-3333-3333-333333333333', (string) $body->DelegatedUserTid);
     }
 
     private function enqueueKeyResponse(): void

@@ -20,6 +20,7 @@ use AzureOss\Storage\Blob\Models\BlobErrorCode;
 use AzureOss\Storage\Blob\Models\BlobInclude;
 use AzureOss\Storage\Blob\Models\BlobLeaseClientOptions;
 use AzureOss\Storage\Blob\Models\BlobPrefix;
+use AzureOss\Storage\Blob\Models\BlobServiceClientOptions;
 use AzureOss\Storage\Blob\Models\BlockBlobClientOptions;
 use AzureOss\Storage\Blob\Models\CreateContainerOptions;
 use AzureOss\Storage\Blob\Models\DeleteContainerOptions;
@@ -76,6 +77,22 @@ final class BlobContainerClient
     ) {
         $this->containerName = BlobUriParserHelper::getContainerName($uri);
         $this->client = (new ClientFactory)->create($uri, $credential, new BlobStorageExceptionDeserializer, $this->options->httpClientOptions, $this->options->apiVersion);
+    }
+
+    /**
+     * Creates a client for the storage account of this container without making a service request.
+     *
+     * The service client uses the URI, including any SAS query string, credential and options of this client.
+     */
+    public function getParentBlobServiceClient(): BlobServiceClient
+    {
+        $path = rtrim($this->uri->getPath(), '/');
+
+        return new BlobServiceClient(
+            $this->uri->withPath(substr($path, 0, (int) strrpos($path, '/') + 1)),
+            $this->credential,
+            new BlobServiceClientOptions($this->options->httpClientOptions, $this->options->apiVersion),
+        );
     }
 
     /** Creates a general-purpose client for a blob without making a service request. */
@@ -408,16 +425,27 @@ final class BlobContainerClient
      *
      * Works with any credential: the user delegation key, not the client, signs the SAS.
      *
-     * @throws UnableToGenerateSasException When the builder is missing required signing state.
+     * @throws UnableToGenerateSasException When the builder is missing required signing state, or the URI does not name
+     *                                      the storage account, as with a custom domain. Sign such a SAS with
+     *                                      {@see BlobSasBuilder::buildWithUserDelegationKey()}.
      */
     public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
     {
         return $this->withSas(
             $this->sasBuilderForContainer($blobSasBuilder)->buildWithUserDelegationKey(
                 $userDelegationKey,
-                BlobUriParserHelper::getAccountName($this->uri),
+                $this->accountName(),
             ),
         );
+    }
+
+    /**
+     * @throws UnableToGenerateSasException
+     */
+    private function accountName(): string
+    {
+        return StorageUriParserHelper::getAccountName($this->uri, 'blob')
+            ?? throw new UnableToGenerateSasException('The storage account name cannot be read from the client URI.');
     }
 
     private function sasBuilderForContainer(BlobSasBuilder $blobSasBuilder): BlobSasBuilder

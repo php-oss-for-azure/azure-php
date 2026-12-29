@@ -46,19 +46,6 @@ final class BlobUriParserHelper
     }
 
     /**
-     * Returns the storage account name from a development URI or a service URI such as
-     * `https://{account}.blob.core.windows.net`.
-     */
-    public static function getAccountName(UriInterface $uri): string
-    {
-        if (StorageUriParserHelper::isDevelopmentUri($uri)) {
-            return self::getPathSegments($uri)[0];
-        }
-
-        return explode('.', $uri->getHost())[0];
-    }
-
-    /**
      * @return string[]
      */
     private static function getPathSegments(UriInterface $uri): array

@@ -8,6 +8,7 @@ use AzureOss\Identity\ClientSecretCredential;
 use AzureOss\Storage\Blob\BlobClient;
 use AzureOss\Storage\Blob\BlobContainerClient;
 use AzureOss\Storage\Blob\BlobServiceClient;
+use AzureOss\Storage\Blob\Models\BlobGetUserDelegationKeyOptions;
 use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Sas\BlobContainerSasPermissions;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
@@ -81,6 +82,6 @@ final class UserDelegationSasTest extends TestCase
             new ClientSecretCredential($tenantId, $clientId, $clientSecret),
         );
 
-        return $service->getUserDelegationKey(null, new \DateTimeImmutable('+1 hour'));
+        return $service->getUserDelegationKey(new BlobGetUserDelegationKeyOptions(new \DateTimeImmutable('+1 hour')));
     }
 }

@@ -12,6 +12,7 @@ use AzureOss\Storage\Blob\Models\BlobBatchClientOptions;
 use AzureOss\Storage\Blob\Models\BlobContainer;
 use AzureOss\Storage\Blob\Models\BlobContainerClientOptions;
 use AzureOss\Storage\Blob\Models\BlobContainerInclude;
+use AzureOss\Storage\Blob\Models\BlobGetUserDelegationKeyOptions;
 use AzureOss\Storage\Blob\Models\BlobServiceClientOptions;
 use AzureOss\Storage\Blob\Models\GetBlobContainersOptions;
 use AzureOss\Storage\Blob\Models\TaggedBlob;
@@ -183,14 +184,12 @@ final class BlobServiceClient
      * Gets a key for signing user delegation SAS tokens.
      *
      * The client must authenticate with a Microsoft Entra ID {@see TokenCredential}. A SAS signed with
-     * the key grants at most the permissions that identity holds.
-     *
-     * @param  \DateTimeInterface|null  $startsOn  Start of the key's validity; the service uses the current time when null.
-     * @param  \DateTimeInterface  $expiresOn  End of the key's validity, at most seven days after the current time.
+     * the key grants at most the permissions that identity holds. The key can sign any number of SAS
+     * tokens until it expires, so reuse it instead of requesting one per SAS.
      */
-    public function getUserDelegationKey(?\DateTimeInterface $startsOn, \DateTimeInterface $expiresOn): UserDelegationKey
+    public function getUserDelegationKey(BlobGetUserDelegationKeyOptions $options): UserDelegationKey
     {
-        return $this->getUserDelegationKeyAsync($startsOn, $expiresOn)->wait();
+        return $this->getUserDelegationKeyAsync($options)->wait();
     }
 
     /**
@@ -198,14 +197,16 @@ final class BlobServiceClient
      *
      * @return PromiseInterface<UserDelegationKey, mixed>
      */
-    public function getUserDelegationKeyAsync(?\DateTimeInterface $startsOn, \DateTimeInterface $expiresOn): PromiseInterface
+    public function getUserDelegationKeyAsync(BlobGetUserDelegationKeyOptions $options): PromiseInterface
     {
+        $body = new KeyInfoBody($options->startsOn, $options->expiresOn, $options->delegatedUserTenantId);
+
         return $this->client->postAsync($this->uri, [
             RequestOptions::QUERY => [
                 'restype' => 'service',
                 'comp' => 'userdelegationkey',
             ],
-            RequestOptions::BODY => HttpRequestHelper::xml((new KeyInfoBody($startsOn, $expiresOn))->toXml()),
+            RequestOptions::BODY => HttpRequestHelper::xml($body->toXml()),
         ])->then(
             fn (ResponseInterface $response): UserDelegationKey => UserDelegationKey::fromXml(
                 new \SimpleXMLElement($response->getBody()->getContents()),

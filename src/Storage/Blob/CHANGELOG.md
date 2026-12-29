@@ -8,11 +8,14 @@
 - Added `BlobBatchClient::deleteBlobs()` and `deleteBlobsAsync()`, accepting blob URIs, blob clients and, on a container batch client, blob names, with an optional `DeleteSnapshotsOption` for every blob.
 - Added `BlobBatch` for per-blob delete options, created with `BlobBatchClient::createBatch()` and sent with `submitBatch()` or `submitBatchAsync()` through any batch client with the same URI and credential. `deleteBlob()` takes a container name, a blob name and `BatchDeleteBlobOptions` with conditions, snapshot handling and a version ID or snapshot; `deleteBlobByUri()` takes a blob URI or blob client.
 - Added `BlobBatchException`, a `BlobStorageException` that carries a `BlobBatchFailure` with the position, the container name, the blob name and the error of each failed sub-request. A batch the service rejects as a whole throws a plain `BlobStorageException`.
-- Added user delegation SAS support for clients that authenticate with Microsoft Entra ID: `BlobServiceClient::getUserDelegationKey()` and `getUserDelegationKeyAsync()` return a `UserDelegationKey`, and `BlobClient::generateUserDelegationSasUri()`, `BlobContainerClient::generateUserDelegationSasUri()` and `BlobSasBuilder::buildWithUserDelegationKey()` sign a SAS with it.
+- Added user delegation SAS support for clients that authenticate with Microsoft Entra ID: `BlobServiceClient::getUserDelegationKey()` and `getUserDelegationKeyAsync()` take `BlobGetUserDelegationKeyOptions` and return a `UserDelegationKey`, and `BlobClient::generateUserDelegationSasUri()`, `BlobContainerClient::generateUserDelegationSasUri()` and `BlobSasBuilder::buildWithUserDelegationKey()` sign a SAS with it. A user delegation SAS requires service version `2026-04-06` or later.
+- Added `setDelegatedUserObjectId()`, `setPreauthorizedAgentObjectId()` and `setCorrelationId()` to `BlobSasBuilder` for user delegation SAS.
+- Added `BlobContainerClient::getParentBlobServiceClient()`.
 
 ### Changed
 
 - Requires `azure-oss/storage-common` `^2.3`.
+- `BlobSasBuilder` now throws `UnableToGenerateSasException` when a signed value contains a line break.
 
 ## 2.3.1
 

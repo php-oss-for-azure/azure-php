@@ -107,6 +107,7 @@ $containerSas = $container->generateSasUri(
 
 use AzureOss\\Identity\\DefaultAzureCredential;
 use AzureOss\\Storage\\Blob\\BlobServiceClient;
+use AzureOss\\Storage\\Blob\\Models\\BlobGetUserDelegationKeyOptions;
 use AzureOss\\Storage\\Blob\\Sas\\BlobSasBuilder;
 use GuzzleHttp\\Psr7\\Uri;
 
@@ -116,7 +117,9 @@ $service = new BlobServiceClient(
 );
 
 // The key can sign SAS tokens until it expires, at most seven days ahead. Reuse it rather than requesting one per SAS.
-$key = $service->getUserDelegationKey(null, new \\DateTimeImmutable('+1 hour'));
+$key = $service->getUserDelegationKey(
+    new BlobGetUserDelegationKeyOptions(expiresOn: new \\DateTimeImmutable('+1 hour'))
+);
 
 $blob = $service->getContainerClient('uploads')->getBlobClient('video.mp4');
 
@@ -126,6 +129,9 @@ $uploadSas = $blob->generateUserDelegationSasUri(
         ->setExpiresOn(new \\DateTimeImmutable('+15 minutes')),
     $key
 );
+
+// A SAS cannot outlive the key that signs it. With a custom domain the account name is not in the URL:
+// sign with BlobSasBuilder::buildWithUserDelegationKey($key, $accountName) instead.
 `,
     },
     {

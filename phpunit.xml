@@ -28,6 +28,7 @@
             <directory suffix="Test.php">tests/Storage/BlobFlysystemBundle/Unit</directory>
             <directory suffix="Test.php">tests/Storage/Common/Unit</directory>
             <directory suffix="Test.php">tests/Storage/File/Share/Unit</directory>
+            <directory suffix="Test.php">tests/Storage/File/Share/Functional</directory>
             <directory suffix="Test.php">tests/Storage/File/Share/Integration</directory>
             <directory suffix="Test.php">tests/Storage/Queue/Unit</directory>
             <directory suffix="Test.php">tests/Storage/Queue/Integration</directory>

@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AzureOss\Tests\Storage\BlobFlysystem\Functional;
+
+use AzureOss\Identity\AccessToken;
+use AzureOss\Identity\TokenCredential;
+use AzureOss\Identity\TokenRequestContext;
+use AzureOss\Storage\Blob\BlobContainerClient;
+use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
+use AzureOss\Storage\BlobFlysystem\AzureBlobStorageAdapter;
+use GuzzleHttp\Psr7\Query;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Server\Server;
+use League\Flysystem\Config;
+use League\Flysystem\UnableToGenerateTemporaryUrl;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+final class AzureBlobStorageAdapterUserDelegationTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        Server::start();
+    }
+
+    protected function tearDown(): void
+    {
+        Server::stop();
+    }
+
+    #[Test]
+    public function temporary_url_with_entra_id_credential_is_signed_with_a_user_delegation_key(): void
+    {
+        Server::enqueue([$this->keyResponse('+1 day')]);
+
+        $url = new Uri($this->adapter()->temporaryUrl('report.pdf', new \DateTimeImmutable('+15 minutes'), new Config));
+
+        $requests = Server::received();
+        self::assertCount(1, $requests);
+        self::assertSame('POST', $requests[0]->getMethod());
+        self::assertSame('/devstoreaccount1/', $requests[0]->getUri()->getPath());
+        self::assertSame(['restype' => 'service', 'comp' => 'userdelegationkey'], Query::parse($requests[0]->getUri()->getQuery()));
+        self::assertSame('Bearer test-token', $requests[0]->getHeaderLine('Authorization'));
+
+        $query = Query::parse($url->getQuery());
+        self::assertSame('/devstoreaccount1/test-container/tenant-a/report.pdf', $url->getPath());
+        self::assertSame('11111111-1111-1111-1111-111111111111', $query['skoid'] ?? null);
+        self::assertSame('22222222-2222-2222-2222-222222222222', $query['sktid'] ?? null);
+        self::assertSame('r', $query['sp'] ?? null);
+        self::assertSame('b', $query['sr'] ?? null);
+        self::assertArrayHasKey('sig', $query);
+    }
+
+    #[Test]
+    public function the_key_is_requested_until_at_least_a_day_ahead_and_reused(): void
+    {
+        Server::enqueue([$this->keyResponse('+1 day'), new Response(501)]);
+
+        $adapter = $this->adapter();
+        $adapter->temporaryUrl('a.pdf', new \DateTimeImmutable('+15 minutes'), new Config);
+        $adapter->temporaryUrl('b.pdf', new \DateTimeImmutable('+2 hours'), new Config(['permissions' => 'cw']));
+
+        $requests = Server::received();
+        self::assertCount(1, $requests);
+
+        $body = new \SimpleXMLElement((string) $requests[0]->getBody());
+        self::assertFalse(isset($body->Start));
+        self::assertEqualsWithDelta(time() + 86400, (new \DateTimeImmutable((string) $body->Expiry))->getTimestamp(), 60);
+    }
+
+    #[Test]
+    public function a_new_key_is_requested_when_a_url_outlives_the_key(): void
+    {
+        Server::enqueue([$this->keyResponse('+1 day'), $this->keyResponse('+3 days')]);
+
+        $adapter = $this->adapter();
+        $adapter->temporaryUrl('a.pdf', new \DateTimeImmutable('+15 minutes'), new Config);
+        $url = new Uri($adapter->temporaryUrl('b.pdf', new \DateTimeImmutable('+3 days'), new Config));
+
+        $requests = Server::received();
+        self::assertCount(2, $requests);
+
+        $body = new \SimpleXMLElement((string) $requests[1]->getBody());
+        self::assertEqualsWithDelta(time() + 3 * 86400, (new \DateTimeImmutable((string) $body->Expiry))->getTimestamp(), 60);
+        self::assertArrayHasKey('ske', Query::parse($url->getQuery()));
+    }
+
+    #[Test]
+    public function temporary_url_cannot_outlive_seven_days(): void
+    {
+        Server::enqueue([new Response(501)]);
+
+        try {
+            $this->adapter()->temporaryUrl('a.pdf', new \DateTimeImmutable('+8 days'), new Config);
+
+            self::fail('Expected a URL that is valid for 8 days to fail.');
+        } catch (UnableToGenerateTemporaryUrl $e) {
+            self::assertStringContainsString('at most 7 days', $e->getMessage());
+        }
+
+        self::assertCount(0, Server::received());
+    }
+
+    #[Test]
+    public function a_refused_key_request_is_reported_as_a_temporary_url_failure(): void
+    {
+        Server::enqueue([
+            new Response(403, ['x-ms-error-code' => 'AuthorizationPermissionMismatch', 'Content-Type' => 'application/xml'], '<?xml version="1.0" encoding="utf-8"?><Error><Code>AuthorizationPermissionMismatch</Code><Message>This request is not authorized to perform this operation using this permission.</Message></Error>'),
+        ]);
+
+        try {
+            $this->adapter()->temporaryUrl('a.pdf', new \DateTimeImmutable('+15 minutes'), new Config);
+
+            self::fail('Expected the refused key request to fail.');
+        } catch (UnableToGenerateTemporaryUrl $e) {
+            self::assertInstanceOf(BlobStorageException::class, $e->getPrevious());
+        }
+    }
+
+    private function adapter(): AzureBlobStorageAdapter
+    {
+        $credential = new class implements TokenCredential
+        {
+            public function getToken(TokenRequestContext $context): AccessToken
+            {
+                return new AccessToken('test-token', new \DateTimeImmutable('+1 hour'), 'Bearer');
+            }
+        };
+
+        return new AzureBlobStorageAdapter(
+            new BlobContainerClient(new Uri(Server::$url.'devstoreaccount1/test-container'), $credential),
+            'tenant-a',
+        );
+    }
+
+    private function keyResponse(string $expiresOn): Response
+    {
+        $start = gmdate('Y-m-d\TH:i:s\Z');
+        $expiry = (new \DateTimeImmutable($expiresOn))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+
+        return new Response(200, ['Content-Type' => 'application/xml'], <<<XML
+            <?xml version="1.0" encoding="utf-8"?>
+            <UserDelegationKey>
+                <SignedOid>11111111-1111-1111-1111-111111111111</SignedOid>
+                <SignedTid>22222222-2222-2222-2222-222222222222</SignedTid>
+                <SignedStart>{$start}</SignedStart>
+                <SignedExpiry>{$expiry}</SignedExpiry>
+                <SignedService>b</SignedService>
+                <SignedVersion>2026-06-06</SignedVersion>
+                <Value>a2V5</Value>
+            </UserDelegationKey>
+            XML);
+    }
+}

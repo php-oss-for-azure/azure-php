@@ -658,16 +658,27 @@ final class BlobClient
      *
      * Works with any credential: the user delegation key, not the client, signs the SAS.
      *
-     * @throws UnableToGenerateSasException When the builder is missing required signing state.
+     * @throws UnableToGenerateSasException When the builder is missing required signing state, or the URI does not name
+     *                                      the storage account, as with a custom domain. Sign such a SAS with
+     *                                      {@see BlobSasBuilder::buildWithUserDelegationKey()}.
      */
     public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
     {
         return $this->withSas(
             $this->sasBuilderForBlob($blobSasBuilder)->buildWithUserDelegationKey(
                 $userDelegationKey,
-                BlobUriParserHelper::getAccountName($this->uri),
+                $this->accountName(),
             ),
         );
+    }
+
+    /**
+     * @throws UnableToGenerateSasException
+     */
+    private function accountName(): string
+    {
+        return StorageUriParserHelper::getAccountName($this->uri, 'blob')
+            ?? throw new UnableToGenerateSasException('The storage account name cannot be read from the client URI.');
     }
 
     private function sasBuilderForBlob(BlobSasBuilder $blobSasBuilder): BlobSasBuilder

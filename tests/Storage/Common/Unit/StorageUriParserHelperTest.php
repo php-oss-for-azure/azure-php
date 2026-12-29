@@ -27,4 +27,27 @@ final class StorageUriParserHelperTest extends TestCase
             new Uri('https://account.blob.core.windows.net/container/blob'),
         ));
     }
+
+    #[Test]
+    public function account_name_is_read_from_the_host_or_the_development_path(): void
+    {
+        $cases = [
+            'https://account.blob.core.windows.net/container/blob' => 'account',
+            'https://account-secondary.blob.core.windows.net/container' => 'account',
+            'https://account-secondary-ipv6.blob.core.windows.net' => 'account',
+            'https://account-dualstack.blob.core.windows.net' => 'account',
+            'https://account.z12.blob.storage.azure.net/container' => 'account',
+            'https://account.blob.core.chinacloudapi.cn/container' => 'account',
+            'http://127.0.0.1:10000/devstoreaccount1/container/blob' => 'devstoreaccount1',
+            'https://files.example.com/container/blob' => null,
+            'https://account.file.core.windows.net/share' => null,
+            'https://localhost/container' => null,
+        ];
+
+        foreach ($cases as $uri => $accountName) {
+            self::assertSame($accountName, StorageUriParserHelper::getAccountName(new Uri($uri), 'blob'), $uri);
+        }
+
+        self::assertSame('account', StorageUriParserHelper::getAccountName(new Uri('https://account.file.core.windows.net/share'), 'file'));
+    }
 }

@@ -5,9 +5,11 @@
 ### Added
 
 - Added the `max_retry_attempts` disk option to limit or disable automatic retries.
+- `temporaryUrl()` and `temporaryUploadUrl()` now work with Microsoft Entra ID credentials by signing a user delegation SAS, valid for at most 7 days, and `providesTemporaryUrls()` returns `true` for them.
 
 ### Changed
 
+- Requires `azure-oss/storage-blob-flysystem` `^2.3`.
 - With the matching `azure-oss/storage-common` release, retryable requests are retried up to 5 times instead of 10, with shorter delays. A request that keeps failing now gives up after about 25 seconds of waiting instead of about 83.
 
 ## 2.2.1

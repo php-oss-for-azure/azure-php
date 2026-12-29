@@ -53,6 +53,15 @@ final class BlobSasBuilder
 
     private ?SasProtocol $protocol = null;
 
+    private ?string $delegatedUserObjectId = null;
+
+    private ?string $preauthorizedAgentObjectId = null;
+
+    private ?string $correlationId = null;
+
+    /** First service version whose user delegation string-to-sign has the fields this builder signs. */
+    private const MINIMUM_USER_DELEGATION_VERSION = '2026-04-06';
+
     /** Creates an empty blob service SAS builder. */
     public static function new(): self
     {
@@ -203,10 +212,55 @@ final class BlobSasBuilder
         return $this;
     }
 
-    /** Signs and returns the service SAS query string without a leading question mark. */
+    /**
+     * Binds a user delegation SAS to a Microsoft Entra user: only requests that also carry a bearer token
+     * for the user with this object ID are authorized.
+     */
+    public function setDelegatedUserObjectId(string $value): self
+    {
+        $this->delegatedUserObjectId = $value;
+
+        return $this;
+    }
+
+    /**
+     * Sets the object ID of a Microsoft Entra security principal that the owner of the user delegation key
+     * authorizes to perform the action granted by the SAS, without a further permission check on that principal.
+     */
+    public function setPreauthorizedAgentObjectId(string $value): self
+    {
+        $this->preauthorizedAgentObjectId = $value;
+
+        return $this;
+    }
+
+    /** Sets a GUID that the storage audit logs record for requests made with a user delegation SAS. */
+    public function setCorrelationId(string $value): self
+    {
+        $this->correlationId = $value;
+
+        return $this;
+    }
+
+    /**
+     * Signs and returns the service SAS query string without a leading question mark.
+     *
+     * @throws UnableToGenerateSasException When required state is missing, a value holds a line break, or the builder
+     *                                      holds a property that only a user delegation SAS supports.
+     */
     public function build(StorageSharedKeyCredential $sharedKeyCredential): string
     {
         $this->validateState();
+
+        foreach ([
+            'delegated user object ID' => $this->delegatedUserObjectId,
+            'preauthorized agent object ID' => $this->preauthorizedAgentObjectId,
+            'correlation ID' => $this->correlationId,
+        ] as $name => $value) {
+            if ($value !== null) {
+                throw new UnableToGenerateSasException("A {$name} requires a user delegation SAS.");
+            }
+        }
 
         $values = $this->signedValues();
 
@@ -228,10 +282,7 @@ final class BlobSasBuilder
             $this->contentLanguage,
             $this->contentType,
         ];
-        $stringToSign = array_map(fn ($str) => urldecode($str ?? ''), $stringToSign);
-        $stringToSign = implode("\n", $stringToSign);
-
-        $signature = urlencode($sharedKeyCredential->computeHMACSHA256($stringToSign));
+        $signature = urlencode($sharedKeyCredential->computeHMACSHA256(self::joinStringToSign($stringToSign)));
 
         return $this->buildQuery($values, $signature, ['si' => $this->identifier]);
     }
@@ -244,7 +295,9 @@ final class BlobSasBuilder
      * @param  UserDelegationKey  $userDelegationKey  Key returned by {@see BlobServiceClient::getUserDelegationKey()}.
      * @param  string  $accountName  Name of the storage account that issued the key.
      *
-     * @throws UnableToGenerateSasException
+     * @throws UnableToGenerateSasException When required state is missing, a stored access policy identifier is set, a value
+     *                                      holds a line break, the key value is not Base64, or the signed service version
+     *                                      is older than 2026-04-06.
      */
     public function buildWithUserDelegationKey(UserDelegationKey $userDelegationKey, string $accountName): string
     {
@@ -255,10 +308,20 @@ final class BlobSasBuilder
         $this->validateState();
 
         $values = $this->signedValues();
+
+        // The fields of the string-to-sign differ per service version, and an older version would get a signature the service rejects.
+        if (strcmp($values['sv'], self::MINIMUM_USER_DELEGATION_VERSION) < 0) {
+            throw new UnableToGenerateSasException(sprintf(
+                'A user delegation SAS requires service version %s or later, got %s.',
+                self::MINIMUM_USER_DELEGATION_VERSION,
+                $values['sv'],
+            ));
+        }
+
         $signedKeyStart = DateHelper::formatAs8601Zulu($userDelegationKey->signedStartsOn);
         $signedKeyExpiry = DateHelper::formatAs8601Zulu($userDelegationKey->signedExpiresOn);
 
-        // Field order of the user delegation string-to-sign; the empty fields are features this builder does not set.
+        // Field order of the user delegation string-to-sign for service version 2026-04-06 and later.
         $stringToSign = [
             $this->permissions,
             $values['st'],
@@ -270,11 +333,11 @@ final class BlobSasBuilder
             $signedKeyExpiry,
             $userDelegationKey->signedService,
             $userDelegationKey->signedVersion,
-            null, // signed authorized object ID
-            null, // signed unauthorized object ID
-            null, // signed correlation ID
+            $this->preauthorizedAgentObjectId,
+            null, // agent object ID, for accounts with a hierarchical namespace only
+            $this->correlationId,
             $userDelegationKey->signedDelegatedUserTenantId,
-            null, // signed delegated user object ID
+            $this->delegatedUserObjectId,
             $values['sip'],
             $values['spr'],
             $values['sv'],
@@ -289,8 +352,7 @@ final class BlobSasBuilder
             $this->contentLanguage,
             $this->contentType,
         ];
-        $stringToSign = array_map(fn ($str) => urldecode($str ?? ''), $stringToSign);
-        $stringToSign = implode("\n", $stringToSign);
+        $stringToSign = self::joinStringToSign($stringToSign);
 
         $key = base64_decode($userDelegationKey->value, true);
         if ($key === false) {
@@ -306,8 +368,29 @@ final class BlobSasBuilder
             'ske' => $signedKeyExpiry,
             'sks' => $userDelegationKey->signedService,
             'skv' => $userDelegationKey->signedVersion,
+            'saoid' => $this->preauthorizedAgentObjectId,
+            'scid' => $this->correlationId,
             'skdutid' => $userDelegationKey->signedDelegatedUserTenantId,
+            'sduoid' => $this->delegatedUserObjectId,
         ]);
+    }
+
+    /**
+     * @param  list<?string>  $fields
+     *
+     * @throws UnableToGenerateSasException When a field holds a line break, which would shift the fields that follow it.
+     */
+    private static function joinStringToSign(array $fields): string
+    {
+        $fields = array_map(static fn (?string $field): string => urldecode($field ?? ''), $fields);
+
+        foreach ($fields as $field) {
+            if (str_contains($field, "\n")) {
+                throw new UnableToGenerateSasException('A value signed by the SAS cannot contain a line break.');
+            }
+        }
+
+        return implode("\n", $fields);
     }
 
     /**
