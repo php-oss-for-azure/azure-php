@@ -37,7 +37,7 @@ az provider register --namespace Microsoft.Storage --wait
 This identity deploys `infra/main.bicep` at the start of a run and deletes the resource group at the end. It needs `Contributor` on the subscription: the deployment is subscription-scoped because `main.bicep` creates the resource group, and it reads the storage account keys.
 
 ```bash
-INFRA_CLIENT_ID="$(az ad app create --display-name "azure-php-github-actions" --query appId -o tsv)"
+INFRA_CLIENT_ID="$(az ad app create --display-name "azure-php-live-tests-deploy" --query appId -o tsv)"
 INFRA_OBJECT_ID="$(az ad sp create --id "${INFRA_CLIENT_ID}" --query id -o tsv)"
 
 az ad app federated-credential create --id "${INFRA_CLIENT_ID}" --parameters "{
