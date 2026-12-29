@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+No user-facing changes since `2.4.0`.
+
+## 2.4.0
+
 ### Added
 
 - Added `BlobBatchClient` for deleting up to 256 blobs in a single Blob Batch request, created with `BlobContainerClient::getBlobBatchClient()` or `BlobServiceClient::getBlobBatchClient()`. A SAS needs Write (`w`) permission for the batch and Delete (`d`) permission for the blobs.

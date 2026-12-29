@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+No user-facing changes since `1.1.0`.
+
+## 1.1.0
+
 ### Added
 
 - Added the `max_retry_attempts` connection option to limit or disable automatic retries of requests to Azure Storage.

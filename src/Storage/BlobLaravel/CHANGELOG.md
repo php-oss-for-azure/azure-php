@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+No user-facing changes since `2.3.0`.
+
+## 2.3.0
+
 ### Added
 
 - Added the `max_retry_attempts` disk option to limit or disable automatic retries.
