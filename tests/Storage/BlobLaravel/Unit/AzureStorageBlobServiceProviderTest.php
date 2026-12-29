@@ -29,4 +29,20 @@ class AzureStorageBlobServiceProviderTest extends TestCase
 
         self::assertInstanceOf(AzureStorageBlobAdapter::class, Storage::disk('azure'));
     }
+
+    #[Test]
+    public function a_disk_with_an_entra_id_credential_provides_temporary_urls(): void
+    {
+        config(['filesystems.disks.azure' => [
+            'driver' => 'azure-storage-blob',
+            'credential' => 'managed_identity',
+            'endpoint' => 'https://test.blob.core.windows.net',
+            'container' => 'test-container',
+        ]]);
+
+        $disk = Storage::disk('azure');
+
+        self::assertInstanceOf(AzureStorageBlobAdapter::class, $disk);
+        self::assertTrue($disk->providesTemporaryUrls());
+    }
 }

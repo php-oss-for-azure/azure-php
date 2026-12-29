@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace AzureOss\Storage\Blob\Sas;
 
+use AzureOss\Storage\Blob\BlobServiceClient;
 use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Common\ApiVersion;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
 use AzureOss\Storage\Common\Helpers\DateHelper;
@@ -50,6 +52,26 @@ final class BlobSasBuilder
     private ?string $blobVersionId = null;
 
     private ?SasProtocol $protocol = null;
+
+    private ?string $delegatedUserObjectId = null;
+
+    private ?string $preauthorizedAgentObjectId = null;
+
+    private ?string $correlationId = null;
+
+    /**
+     * Query parameters that belong to a SAS, as opposed to those that address a resource, such as `snapshot`.
+     *
+     * @internal
+     */
+    public const QUERY_PARAMETERS = [
+        'sv', 'ss', 'srt', 'sp', 'st', 'se', 'spr', 'sip', 'si', 'sr', 'sig', 'ses', 'sdd',
+        'skoid', 'sktid', 'skt', 'ske', 'sks', 'skv', 'saoid', 'suoid', 'scid', 'skdutid', 'sduoid',
+        'srh', 'srq', 'rscc', 'rscd', 'rsce', 'rscl', 'rsct',
+    ];
+
+    /** First service version whose user delegation string-to-sign has the fields this builder signs. */
+    private const MINIMUM_USER_DELEGATION_VERSION = '2026-04-06';
 
     /** Creates an empty blob service SAS builder. */
     public static function new(): self
@@ -201,36 +223,69 @@ final class BlobSasBuilder
         return $this;
     }
 
-    /** Signs and returns the service SAS query string without a leading question mark. */
+    /**
+     * Binds a user delegation SAS to a Microsoft Entra user: only requests that also carry a bearer token
+     * for the user with this object ID are authorized.
+     */
+    public function setDelegatedUserObjectId(string $value): self
+    {
+        $this->delegatedUserObjectId = $value;
+
+        return $this;
+    }
+
+    /**
+     * Sets the object ID of a Microsoft Entra security principal that the owner of the user delegation key
+     * authorizes to perform the action granted by the SAS, without a further permission check on that principal.
+     */
+    public function setPreauthorizedAgentObjectId(string $value): self
+    {
+        $this->preauthorizedAgentObjectId = $value;
+
+        return $this;
+    }
+
+    /** Sets a GUID that the storage audit logs record for requests made with a user delegation SAS. */
+    public function setCorrelationId(string $value): self
+    {
+        $this->correlationId = $value;
+
+        return $this;
+    }
+
+    /**
+     * Signs and returns the service SAS query string without a leading question mark.
+     *
+     * @throws UnableToGenerateSasException When required state is missing, a value holds a line break, or the builder
+     *                                      holds a property that only a user delegation SAS supports.
+     */
     public function build(StorageSharedKeyCredential $sharedKeyCredential): string
     {
         $this->validateState();
 
-        $signedStart = $this->startsOn !== null ? DateHelper::formatAs8601Zulu($this->startsOn) : null;
-        $signedExpiry = DateHelper::formatAs8601Zulu($this->expiresOn);
-        $signedResource = match (true) {
-            $this->blobName === null => 'c',
-            $this->blobVersionId !== null => 'bv',
-            $this->snapshot !== null => 'bs',
-            default => 'b',
-        };
-        $signedIp = $this->ipRange !== null ? (string) $this->ipRange : null;
-        $signedProtocol = $this->protocol?->value;
-        $signedVersion = $this->version ?? ApiVersion::latestGA()->value;
-        $signedSnapshotOrVersion = $this->snapshot ?? $this->blobVersionId;
-        $canonicalizedResource = $this->getCanonicalizedResource($sharedKeyCredential->accountName);
+        foreach ([
+            'delegated user object ID' => $this->delegatedUserObjectId,
+            'preauthorized agent object ID' => $this->preauthorizedAgentObjectId,
+            'correlation ID' => $this->correlationId,
+        ] as $name => $value) {
+            if ($value !== null) {
+                throw new UnableToGenerateSasException("A {$name} requires a user delegation SAS.");
+            }
+        }
+
+        $values = $this->signedValues();
 
         $stringToSign = [
             $this->permissions,
-            $signedStart,
-            $signedExpiry,
-            $canonicalizedResource,
+            $values['st'],
+            $values['se'],
+            $this->getCanonicalizedResource($sharedKeyCredential->accountName),
             $this->identifier,
-            $signedIp,
-            $signedProtocol,
-            $signedVersion,
-            $signedResource,
-            $signedSnapshotOrVersion,
+            $values['sip'],
+            $values['spr'],
+            $values['sv'],
+            $values['sr'],
+            $values['snapshotOrVersion'],
             $this->encryptionScope,
             $this->cacheControl,
             $this->contentDisposition,
@@ -238,21 +293,154 @@ final class BlobSasBuilder
             $this->contentLanguage,
             $this->contentType,
         ];
-        $stringToSign = array_map(fn ($str) => urldecode($str ?? ''), $stringToSign);
-        $stringToSign = implode("\n", $stringToSign);
+        $signature = urlencode($sharedKeyCredential->computeHMACSHA256(self::joinStringToSign($stringToSign)));
 
-        $signature = urlencode($sharedKeyCredential->computeHMACSHA256($stringToSign));
+        return $this->buildQuery($values, $signature, ['si' => $this->identifier]);
+    }
 
+    /**
+     * Signs and returns a user delegation SAS query string without a leading question mark.
+     *
+     * A user delegation SAS is secured with Microsoft Entra ID credentials instead of the account key.
+     *
+     * @param  UserDelegationKey  $userDelegationKey  Key returned by {@see BlobServiceClient::getUserDelegationKey()}.
+     * @param  string  $accountName  Name of the storage account that issued the key.
+     *
+     * @throws UnableToGenerateSasException When required state is missing, a stored access policy identifier is set, a value
+     *                                      holds a line break, the key value is not Base64, or the signed service version
+     *                                      is older than 2026-04-06.
+     */
+    public function buildWithUserDelegationKey(UserDelegationKey $userDelegationKey, string $accountName): string
+    {
+        if ($this->identifier !== null) {
+            throw new UnableToGenerateSasException('A user delegation SAS cannot use a stored access policy identifier.');
+        }
+
+        $this->validateState();
+
+        $values = $this->signedValues();
+
+        // The fields of the string-to-sign differ per service version, and an older version would get a signature the service rejects.
+        if (strcmp($values['sv'], self::MINIMUM_USER_DELEGATION_VERSION) < 0) {
+            throw new UnableToGenerateSasException(sprintf(
+                'A user delegation SAS requires service version %s or later, got %s.',
+                self::MINIMUM_USER_DELEGATION_VERSION,
+                $values['sv'],
+            ));
+        }
+
+        $signedKeyStart = DateHelper::formatAs8601Zulu($userDelegationKey->signedStartsOn);
+        $signedKeyExpiry = DateHelper::formatAs8601Zulu($userDelegationKey->signedExpiresOn);
+
+        // Field order of the user delegation string-to-sign for service version 2026-04-06 and later.
+        $stringToSign = [
+            $this->permissions,
+            $values['st'],
+            $values['se'],
+            $this->getCanonicalizedResource($accountName),
+            $userDelegationKey->signedObjectId,
+            $userDelegationKey->signedTenantId,
+            $signedKeyStart,
+            $signedKeyExpiry,
+            $userDelegationKey->signedService,
+            $userDelegationKey->signedVersion,
+            $this->preauthorizedAgentObjectId,
+            null, // agent object ID, for accounts with a hierarchical namespace only
+            $this->correlationId,
+            $userDelegationKey->signedDelegatedUserTenantId,
+            $this->delegatedUserObjectId,
+            $values['sip'],
+            $values['spr'],
+            $values['sv'],
+            $values['sr'],
+            $values['snapshotOrVersion'],
+            $this->encryptionScope,
+            null, // signed request headers
+            null, // signed request query parameters
+            $this->cacheControl,
+            $this->contentDisposition,
+            $this->contentEncoding,
+            $this->contentLanguage,
+            $this->contentType,
+        ];
+        $stringToSign = self::joinStringToSign($stringToSign);
+
+        $key = base64_decode($userDelegationKey->value, true);
+        if ($key === false || $key === '') {
+            throw new UnableToGenerateSasException('The user delegation key value is not valid Base64.');
+        }
+
+        $signature = urlencode(base64_encode(hash_hmac('sha256', $stringToSign, $key, true)));
+
+        return $this->buildQuery($values, $signature, [
+            'skoid' => $userDelegationKey->signedObjectId,
+            'sktid' => $userDelegationKey->signedTenantId,
+            'skt' => $signedKeyStart,
+            'ske' => $signedKeyExpiry,
+            'sks' => $userDelegationKey->signedService,
+            'skv' => $userDelegationKey->signedVersion,
+            'saoid' => $this->preauthorizedAgentObjectId,
+            'scid' => $this->correlationId,
+            'skdutid' => $userDelegationKey->signedDelegatedUserTenantId,
+            'sduoid' => $this->delegatedUserObjectId,
+        ]);
+    }
+
+    /**
+     * @param  list<?string>  $fields
+     *
+     * @throws UnableToGenerateSasException When a field holds a line break, which would shift the fields that follow it.
+     */
+    private static function joinStringToSign(array $fields): string
+    {
+        $fields = array_map(static fn (?string $field): string => urldecode($field ?? ''), $fields);
+
+        foreach ($fields as $field) {
+            if (str_contains($field, "\n")) {
+                throw new UnableToGenerateSasException('A value signed by the SAS cannot contain a line break.');
+            }
+        }
+
+        return implode("\n", $fields);
+    }
+
+    /**
+     * @return array{st: ?string, se: string, sv: string, sr: string, sip: ?string, spr: ?string, snapshotOrVersion: ?string}
+     */
+    private function signedValues(): array
+    {
+        return [
+            'st' => $this->startsOn !== null ? DateHelper::formatAs8601Zulu($this->startsOn) : null,
+            'se' => DateHelper::formatAs8601Zulu($this->expiresOn),
+            'sv' => $this->version ?? ApiVersion::latestGA()->value,
+            'sr' => match (true) {
+                $this->blobName === null => 'c',
+                $this->blobVersionId !== null => 'bv',
+                $this->snapshot !== null => 'bs',
+                default => 'b',
+            },
+            'sip' => $this->ipRange !== null ? (string) $this->ipRange : null,
+            'spr' => $this->protocol?->value,
+            'snapshotOrVersion' => $this->snapshot ?? $this->blobVersionId,
+        ];
+    }
+
+    /**
+     * @param  array{st: ?string, se: string, sv: string, sr: string, sip: ?string, spr: ?string, snapshotOrVersion: ?string}  $values
+     * @param  array<string, ?string>  $credentialParameters
+     */
+    private function buildQuery(array $values, string $signature, array $credentialParameters): string
+    {
         return Query::build(array_filter([
-            'st' => $signedStart,
-            'se' => $signedExpiry,
-            'sv' => $signedVersion,
-            'sr' => $signedResource,
-            'sip' => $signedIp,
+            'st' => $values['st'],
+            'se' => $values['se'],
+            'sv' => $values['sv'],
+            'sr' => $values['sr'],
+            'sip' => $values['sip'],
             'sig' => $signature,
-            'spr' => $signedProtocol,
+            'spr' => $values['spr'],
             'sp' => $this->permissions,
-            'si' => $this->identifier,
+            ...$credentialParameters,
             'rscc' => $this->cacheControl,
             'rscd' => $this->contentDisposition,
             'rsce' => $this->contentEncoding,

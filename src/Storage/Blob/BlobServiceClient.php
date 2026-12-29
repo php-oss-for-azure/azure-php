@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace AzureOss\Storage\Blob;
 
 use AzureOss\Identity\TokenCredential;
+use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageExceptionDeserializer;
+use AzureOss\Storage\Blob\Exceptions\DeserializationException;
 use AzureOss\Storage\Blob\Exceptions\InvalidConnectionStringException;
 use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
 use AzureOss\Storage\Blob\Models\BlobBatchClientOptions;
 use AzureOss\Storage\Blob\Models\BlobContainer;
 use AzureOss\Storage\Blob\Models\BlobContainerClientOptions;
 use AzureOss\Storage\Blob\Models\BlobContainerInclude;
+use AzureOss\Storage\Blob\Models\BlobGetUserDelegationKeyOptions;
 use AzureOss\Storage\Blob\Models\BlobServiceClientOptions;
 use AzureOss\Storage\Blob\Models\GetBlobContainersOptions;
 use AzureOss\Storage\Blob\Models\TaggedBlob;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
+use AzureOss\Storage\Blob\Requests\KeyInfoBody;
 use AzureOss\Storage\Blob\Responses\FindBlobsByTagBody;
 use AzureOss\Storage\Blob\Responses\ListContainersResponseBody;
 use AzureOss\Storage\Blob\Specialized\BlobBatchClient;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
 use AzureOss\Storage\Common\Helpers\ConnectionStringHelper;
+use AzureOss\Storage\Common\Helpers\HttpRequestHelper;
 use AzureOss\Storage\Common\Helpers\StorageUriParserHelper;
 use AzureOss\Storage\Common\Middleware\ClientFactory;
 use AzureOss\Storage\Common\Sas\AccountSasBuilder;
@@ -29,6 +35,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\RequestOptions;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\UriInterface;
 
 /**
@@ -173,6 +180,43 @@ final class BlobServiceClient
                 'x-ms-deleted-container-version' => $deletedContainerVersion,
             ],
         ])->then(fn () => $container);
+    }
+
+    /**
+     * Gets a key for signing user delegation SAS tokens.
+     *
+     * The client must authenticate with a Microsoft Entra ID {@see TokenCredential}. A SAS signed with
+     * the key grants at most the permissions that identity holds. The key can sign any number of SAS
+     * tokens until it expires, so reuse it instead of requesting one per SAS.
+     *
+     * @throws BlobStorageException When the service refuses the request, for example because the identity may not request a key.
+     * @throws DeserializationException When the response cannot be read.
+     */
+    public function getUserDelegationKey(BlobGetUserDelegationKeyOptions $options): UserDelegationKey
+    {
+        return $this->getUserDelegationKeyAsync($options)->wait();
+    }
+
+    /**
+     * Asynchronously gets a key for signing user delegation SAS tokens.
+     *
+     * @return PromiseInterface<UserDelegationKey, mixed>
+     */
+    public function getUserDelegationKeyAsync(BlobGetUserDelegationKeyOptions $options): PromiseInterface
+    {
+        $body = new KeyInfoBody($options->startsOn, $options->expiresOn, $options->delegatedUserTenantId);
+
+        return $this->client->postAsync($this->uri, [
+            RequestOptions::QUERY => [
+                'restype' => 'service',
+                'comp' => 'userdelegationkey',
+            ],
+            RequestOptions::BODY => HttpRequestHelper::xml($body->toXml()),
+        ])->then(
+            fn (ResponseInterface $response): UserDelegationKey => UserDelegationKey::fromXml(
+                new \SimpleXMLElement($response->getBody()->getContents()),
+            ),
+        );
     }
 
     /**

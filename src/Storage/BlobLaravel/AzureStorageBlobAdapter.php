@@ -75,7 +75,9 @@ final class AzureStorageBlobAdapter extends FilesystemAdapter
 
         $serviceClient = self::createBlobServiceClient($config);
         $containerClient = $serviceClient->getContainerClient($container);
-        $this->canProvideTemporaryUrls = $containerClient->canGenerateSasUri();
+        // A shared key signs a service SAS; a Microsoft Entra ID credential signs a user delegation SAS.
+        $this->canProvideTemporaryUrls = $containerClient->canGenerateSasUri()
+            || $containerClient->credential instanceof TokenCredential;
         $adapter = new AzureBlobStorageAdapter(
             $containerClient,
             $prefix ?? $root ?? '',

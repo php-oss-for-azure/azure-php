@@ -20,6 +20,7 @@ use AzureOss\Storage\Blob\Models\BlobErrorCode;
 use AzureOss\Storage\Blob\Models\BlobInclude;
 use AzureOss\Storage\Blob\Models\BlobLeaseClientOptions;
 use AzureOss\Storage\Blob\Models\BlobPrefix;
+use AzureOss\Storage\Blob\Models\BlobServiceClientOptions;
 use AzureOss\Storage\Blob\Models\BlockBlobClientOptions;
 use AzureOss\Storage\Blob\Models\CreateContainerOptions;
 use AzureOss\Storage\Blob\Models\DeleteContainerOptions;
@@ -29,6 +30,7 @@ use AzureOss\Storage\Blob\Models\PublicAccessType;
 use AzureOss\Storage\Blob\Models\RequestConditionSet;
 use AzureOss\Storage\Blob\Models\SetContainerMetadataOptions;
 use AzureOss\Storage\Blob\Models\TaggedBlob;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Responses\FindBlobsByTagBody;
 use AzureOss\Storage\Blob\Responses\ListBlobsResponseBody;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
@@ -75,6 +77,22 @@ final class BlobContainerClient
     ) {
         $this->containerName = BlobUriParserHelper::getContainerName($uri);
         $this->client = (new ClientFactory)->create($uri, $credential, new BlobStorageExceptionDeserializer, $this->options->httpClientOptions, $this->options->apiVersion);
+    }
+
+    /**
+     * Creates a client for the storage account of this container without making a service request.
+     *
+     * The service client uses the URI, including any SAS query string, credential and options of this client.
+     */
+    public function getParentBlobServiceClient(): BlobServiceClient
+    {
+        $path = rtrim($this->uri->getPath(), '/');
+
+        return new BlobServiceClient(
+            $this->uri->withPath(substr($path, 0, (int) strrpos($path, '/') + 1)),
+            $this->credential,
+            new BlobServiceClientOptions($this->options->httpClientOptions, $this->options->apiVersion),
+        );
     }
 
     /** Creates a general-purpose client for a blob without making a service request. */
@@ -399,19 +417,60 @@ final class BlobContainerClient
             throw new UnableToGenerateSasException;
         }
 
+        return $this->withSas($this->sasBuilderForContainer($blobSasBuilder)->build($this->credential));
+    }
+
+    /**
+     * Generates a URI for this container containing a user delegation SAS query string.
+     *
+     * Works with any credential: the user delegation key, not the client, signs the SAS.
+     *
+     * @throws UnableToGenerateSasException When the builder is missing required signing state, or the URI does not name
+     *                                      the storage account, as with a custom domain. Sign such a SAS with
+     *                                      {@see BlobSasBuilder::buildWithUserDelegationKey()}.
+     */
+    public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
+    {
+        $sas = $this->sasBuilderForContainer($blobSasBuilder)->buildWithUserDelegationKey($userDelegationKey, $this->accountName());
+
+        // A SAS the client URI already carries is not part of what the key signs, and would make the new one invalid.
+        $existingQuery = array_diff_key(
+            Query::parse($this->uri->getQuery()),
+            array_flip(BlobSasBuilder::QUERY_PARAMETERS),
+        );
+
+        return $this->uri->withQuery(Query::build([
+            ...$existingQuery,
+            ...Query::parse($sas),
+        ]));
+    }
+
+    /**
+     * @throws UnableToGenerateSasException
+     */
+    private function accountName(): string
+    {
+        return StorageUriParserHelper::getAccountName($this->uri, 'blob')
+            ?? throw new UnableToGenerateSasException('The storage account name cannot be read from the client URI.');
+    }
+
+    private function sasBuilderForContainer(BlobSasBuilder $blobSasBuilder): BlobSasBuilder
+    {
         $builder = clone $blobSasBuilder;
 
         if (StorageUriParserHelper::isDevelopmentUri($this->uri)) {
             $builder->setProtocol(SasProtocol::HTTPS_AND_HTTP);
         }
 
-        $sas = $builder
+        return $builder
             ->setContainerName($this->containerName)
             ->setBlobName(null)
             ->setSnapshot(null)
-            ->setBlobVersionId(null)
-            ->build($this->credential);
+            ->setBlobVersionId(null);
+    }
 
+    private function withSas(string $sas): UriInterface
+    {
         return $this->uri->withQuery(Query::build([
             ...Query::parse($this->uri->getQuery()),
             ...Query::parse($sas),

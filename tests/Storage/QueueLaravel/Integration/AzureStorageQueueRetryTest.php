@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AzureOss\Tests\Storage\QueueLaravel\Integration;
 
 use AzureOss\Storage\QueueLaravel\AzureStorageQueueConnector;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Server\Server;
@@ -18,12 +19,12 @@ final class AzureStorageQueueRetryTest extends TestCase
     {
         parent::setUp();
 
-        Server::start();
+        TestServer::start();
     }
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
 
         parent::tearDown();
     }

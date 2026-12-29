@@ -146,5 +146,5 @@ For more advanced optimistic-concurrency scenarios, use the lower-level Blob cli
 
 ## Notes
 
-- When using Microsoft Entra ID credentials, the disk cannot generate SAS URLs (`providesTemporaryUrls()` returns `false`).
+- When using Microsoft Entra ID credentials, temporary URLs are signed with a user delegation key and can be valid for at most 7 days less 5 minutes. `url()` on a non-public container needs a shared key.
 - Optional `prefix` (or `root`) in disk config scopes all paths to a subfolder-like prefix in the container.
