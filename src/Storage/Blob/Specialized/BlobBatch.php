@@ -22,8 +22,6 @@ use Psr\Http\Message\UriInterface;
  * `BlobBatchClient::submitBatch()` or `submitBatchAsync()` through a batch client with the same URI
  * and credential. Adding operations makes no service request. The service accepts up to 256
  * operations in one batch.
- *
- * The batch has no public way to read its operations: `BlobBatchClient` reads them when it submits the batch.
  */
 final class BlobBatch
 {
@@ -48,8 +46,9 @@ final class BlobBatch
      * @param  string  $blobName  Name of the blob in the container.
      * @param  BatchDeleteBlobOptions  $options  Conditions, snapshot handling and version or snapshot selection for this blob only.
      *
-     * @throws \InvalidArgumentException When a name is empty, the container is not the batch client's container, both a version
-     *                                   and a snapshot are selected, or the batch has already been submitted.
+     * @throws \InvalidArgumentException When a name is empty, the container is not the batch client's container, or both a
+     *                                   version and a snapshot are selected.
+     * @throws \LogicException When the batch has already been submitted.
      */
     public function deleteBlob(string $containerName, string $blobName, BatchDeleteBlobOptions $options = new BatchDeleteBlobOptions): void
     {
@@ -104,8 +103,8 @@ final class BlobBatch
      *                                         as a SAS, is replaced by the batch client's.
      * @param  DeleteBlobOptions  $options  Conditions and snapshot handling for this blob only.
      *
-     * @throws \InvalidArgumentException When the URI is outside the batch client's scope or does not name a blob, or the batch has
-     *                                   already been submitted.
+     * @throws \InvalidArgumentException When the URI is outside the batch client's scope or does not name a blob.
+     * @throws \LogicException When the batch has already been submitted.
      */
     public function deleteBlobByUri(BlobClient|UriInterface $blob, DeleteBlobOptions $options = new DeleteBlobOptions): void
     {
@@ -163,10 +162,41 @@ final class BlobBatch
         return count($this->operations);
     }
 
-    private function assertNotSubmitted(): void
+    /**
+     * Marks the batch as submitted and returns its operations for the batch client to send.
+     *
+     * @internal
+     *
+     * @return non-empty-list<array{RequestInterface, string, string}> Sub-request, container name and blob name of each operation.
+     *
+     * @throws \InvalidArgumentException When the batch is empty, was already submitted, or belongs to a client with another URI or credential.
+     */
+    public function submitTo(BlobBatchClient $client): array
     {
         if ($this->submitted) {
             throw new \InvalidArgumentException('The batch has already been submitted.');
+        }
+
+        if ((string) $this->client->uri !== (string) $client->uri
+            || $this->client->credential !== $client->credential
+            || $this->client->containerName !== $client->containerName
+        ) {
+            throw new \InvalidArgumentException('The batch was created for a batch client with another URI or credential.');
+        }
+
+        $this->submitted = true;
+
+        if ($this->operations === []) {
+            throw new \InvalidArgumentException('Cannot submit an empty batch.');
+        }
+
+        return $this->operations;
+    }
+
+    private function assertNotSubmitted(): void
+    {
+        if ($this->submitted) {
+            throw new \LogicException('The batch has already been submitted.');
         }
     }
 

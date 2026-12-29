@@ -1417,7 +1417,7 @@ XML),
             $batch->deleteBlob('test', 'b.txt');
 
             self::fail('Expected adding to a submitted batch to fail.');
-        } catch (\InvalidArgumentException $e) {
+        } catch (\LogicException $e) {
             self::assertSame('The batch has already been submitted.', $e->getMessage());
         }
 

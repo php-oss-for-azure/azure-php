@@ -111,7 +111,7 @@ final class BlobBatchClient
      */
     public function submitBatchAsync(BlobBatch $batch): PromiseInterface
     {
-        $operations = self::takeOperations($batch, $this);
+        $operations = $batch->submitTo($this);
         $subRequests = array_map(static fn (array $operation): RequestInterface => $operation[0], $operations);
         $blobs = array_map(static fn (array $operation): array => [$operation[1], $operation[2]], $operations);
 
@@ -168,45 +168,6 @@ final class BlobBatchClient
         }
 
         return $this->submitBatchAsync($batch);
-    }
-
-    /**
-     * Reads the operations of a batch and marks it submitted.
-     *
-     * `BlobBatch` keeps its operations private; the closure is bound to its scope so that only this client reads them.
-     *
-     * @return non-empty-list<array{RequestInterface, string, string}> Sub-request, container name and blob name of each operation.
-     *
-     * @throws \InvalidArgumentException When the batch is empty, was already submitted, or belongs to a client with another URI or credential.
-     */
-    private static function takeOperations(BlobBatch $batch, BlobBatchClient $client): array
-    {
-        $take = \Closure::bind(
-            static function (BlobBatch $batch, BlobBatchClient $client): array {
-                if ($batch->submitted) {
-                    throw new \InvalidArgumentException('The batch has already been submitted.');
-                }
-
-                if ((string) $batch->client->uri !== (string) $client->uri
-                    || $batch->client->credential !== $client->credential
-                    || $batch->client->containerName !== $client->containerName
-                ) {
-                    throw new \InvalidArgumentException('The batch was created for a batch client with another URI or credential.');
-                }
-
-                $batch->submitted = true;
-
-                if ($batch->operations === []) {
-                    throw new \InvalidArgumentException('Cannot submit an empty batch.');
-                }
-
-                return $batch->operations;
-            },
-            null,
-            BlobBatch::class,
-        );
-
-        return $take($batch, $client);
     }
 
     /**
