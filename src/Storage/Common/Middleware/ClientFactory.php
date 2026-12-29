@@ -25,6 +25,9 @@ final class ClientFactory
 
     private const MAX_RETRY_DELAY_SECONDS = 60.0;
 
+    /** Each delay is randomly shortened or lengthened by up to this fraction so clients do not retry in lockstep. */
+    private const RETRY_DELAY_JITTER = 0.2;
+
     public function create(?UriInterface $uri = null, StorageSharedKeyCredential|TokenCredential|null $credential = null, ?RequestExceptionDeserializer $exceptionDeserializer = null, HttpClientOptions $options = new HttpClientOptions, ?ApiVersion $apiVersion = null): Client
     {
         $handlerStack = HandlerStack::create();
@@ -71,12 +74,13 @@ final class ClientFactory
 
     /**
      * Exponential backoff used when the response has no Retry-After header: 0.8s, 1.6s, 3.2s, 6.4s, 12.8s, ...
+     * with up to 20% of random jitter in either direction.
      */
     private static function retryDelayInSeconds(int $retryCount): float
     {
-        return min(
-            self::INITIAL_RETRY_DELAY_SECONDS * 2 ** max($retryCount - 1, 0),
-            self::MAX_RETRY_DELAY_SECONDS,
-        );
+        $delay = self::INITIAL_RETRY_DELAY_SECONDS * 2 ** max($retryCount - 1, 0);
+        $jitter = 1 + self::RETRY_DELAY_JITTER * (2 * mt_rand() / mt_getrandmax() - 1);
+
+        return min($delay * $jitter, self::MAX_RETRY_DELAY_SECONDS);
     }
 }

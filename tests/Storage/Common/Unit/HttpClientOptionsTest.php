@@ -102,7 +102,7 @@ final class HttpClientOptionsTest extends TestCase
     }
 
     #[Test]
-    public function retry_delay_doubles_from_800_milliseconds_by_default(): void
+    public function retry_delay_doubles_from_800_milliseconds_with_jitter_by_default(): void
     {
         $delays = [];
         $client = $this->createClient(null, static function (RequestInterface $request, array $options) use (&$delays): PromiseInterface {
@@ -113,7 +113,15 @@ final class HttpClientOptionsTest extends TestCase
 
         $this->send($client);
 
-        self::assertSame([null, 800, 1600, 3200, 6400, 12800], $delays);
+        self::assertCount(6, $delays);
+        self::assertNull($delays[0]);
+
+        foreach ([800, 1600, 3200, 6400, 12800] as $retry => $milliseconds) {
+            $delay = $delays[$retry + 1];
+            self::assertIsInt($delay);
+            self::assertGreaterThanOrEqual((int) floor($milliseconds * 0.8), $delay);
+            self::assertLessThanOrEqual((int) ceil($milliseconds * 1.2), $delay);
+        }
     }
 
     #[Test]
