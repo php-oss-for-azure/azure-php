@@ -62,7 +62,8 @@ final class AzureStorageBlobAdapter extends FilesystemAdapter
      *     is_public_container?: bool,
      *     timeout?: int,
      *     connect_timeout?: int,
-     *     verify_ssl?: bool
+     *     verify_ssl?: bool,
+     *     max_retry_attempts?: int
      * }  $config
      */
     public function __construct(array $config)
@@ -111,7 +112,8 @@ final class AzureStorageBlobAdapter extends FilesystemAdapter
      *     is_public_container?: bool,
      *     timeout?: int,
      *     connect_timeout?: int,
-     *     verify_ssl?: bool
+     *     verify_ssl?: bool,
+     *     max_retry_attempts?: int
      * }  $config
      */
     private static function createBlobServiceClient(array $config): BlobServiceClient
@@ -155,7 +157,7 @@ final class AzureStorageBlobAdapter extends FilesystemAdapter
     }
 
     /**
-     * @param  array{timeout?: int, connect_timeout?: int, verify_ssl?: bool}  $config
+     * @param  array{timeout?: int, connect_timeout?: int, verify_ssl?: bool, max_retry_attempts?: int}  $config
      */
     private static function createHttpClientOptions(array $config): HttpClientOptions
     {
@@ -163,6 +165,7 @@ final class AzureStorageBlobAdapter extends FilesystemAdapter
             timeout: $config['timeout'] ?? null,
             connectTimeout: $config['connect_timeout'] ?? null,
             verifySsl: $config['verify_ssl'] ?? null,
+            maxRetryAttempts: $config['max_retry_attempts'] ?? null,
         );
     }
 

@@ -36,7 +36,8 @@ final class AzureStorageBlobDiskConfig
      *     is_public_container?: bool,
      *     timeout?: int,
      *     connect_timeout?: int,
-     *     verify_ssl?: bool
+     *     verify_ssl?: bool,
+     *     max_retry_attempts?: int
      * } $config
      */
     public static function validate(array &$config): void
@@ -63,6 +64,7 @@ final class AzureStorageBlobDiskConfig
         self::assertInt($config, 'timeout');
         self::assertInt($config, 'connect_timeout');
         self::assertBool($config, 'verify_ssl');
+        self::assertInt($config, 'max_retry_attempts');
     }
 
     /**
