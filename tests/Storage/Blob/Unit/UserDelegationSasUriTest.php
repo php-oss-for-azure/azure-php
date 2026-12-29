@@ -42,6 +42,26 @@ final class UserDelegationSasUriTest extends TestCase
     }
 
     #[Test]
+    public function a_sas_the_client_uri_carries_is_replaced(): void
+    {
+        $blob = new BlobClient(new Uri('https://acct.blob.core.windows.net/cont/abc.mp4?versionid=v1&sv=2020-01-01&st=2020-01-01T00%3A00%3A00Z&sip=1.2.3.4&si=policy&sp=r&sr=b&sig=old'));
+        $container = new BlobContainerClient(new Uri('https://acct.blob.core.windows.net/cont?sv=2020-01-01&sip=1.2.3.4&si=policy&sp=r&sr=c&sig=old'));
+
+        foreach ([$blob, $container] as $client) {
+            $query = Query::parse($client->generateUserDelegationSasUri($this->builder(), $this->key())->getQuery());
+
+            self::assertArrayNotHasKey('si', $query);
+            self::assertArrayNotHasKey('sip', $query);
+            self::assertArrayNotHasKey('st', $query);
+            self::assertSame('cw', $query['sp'] ?? null);
+            self::assertNotSame('old', $query['sig'] ?? null);
+            self::assertArrayHasKey('skoid', $query);
+        }
+
+        self::assertSame('v1', Query::parse($blob->generateUserDelegationSasUri($this->builder(), $this->key())->getQuery())['versionid'] ?? null);
+    }
+
+    #[Test]
     public function container_uri_is_signed_for_the_container(): void
     {
         $container = new BlobContainerClient(new Uri('https://acct.blob.core.windows.net/cont'));

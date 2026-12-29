@@ -59,6 +59,17 @@ final class BlobSasBuilder
 
     private ?string $correlationId = null;
 
+    /**
+     * Query parameters that belong to a SAS, as opposed to those that address a resource, such as `snapshot`.
+     *
+     * @internal
+     */
+    public const QUERY_PARAMETERS = [
+        'sv', 'ss', 'srt', 'sp', 'st', 'se', 'spr', 'sip', 'si', 'sr', 'sig', 'ses', 'sdd',
+        'skoid', 'sktid', 'skt', 'ske', 'sks', 'skv', 'saoid', 'suoid', 'scid', 'skdutid', 'sduoid',
+        'srh', 'srq', 'rscc', 'rscd', 'rsce', 'rscl', 'rsct',
+    ];
+
     /** First service version whose user delegation string-to-sign has the fields this builder signs. */
     private const MINIMUM_USER_DELEGATION_VERSION = '2026-04-06';
 
@@ -355,7 +366,7 @@ final class BlobSasBuilder
         $stringToSign = self::joinStringToSign($stringToSign);
 
         $key = base64_decode($userDelegationKey->value, true);
-        if ($key === false) {
+        if ($key === false || $key === '') {
             throw new UnableToGenerateSasException('The user delegation key value is not valid Base64.');
         }
 

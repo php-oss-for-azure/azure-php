@@ -121,7 +121,8 @@ Token-based credentials require either `endpoint` **or** `account_name` (and opt
 
 #### Notes
 
-- With token-based credentials, `temporaryUrl()` and `temporaryUploadUrl()` sign a user delegation SAS, valid for at most 7 days. The identity needs a role that can request a user delegation key, such as Storage Blob Data Contributor or Storage Blob Delegator.
+- With token-based credentials, `temporaryUrl()` and `temporaryUploadUrl()` sign a user delegation SAS, valid for at most 7 days. The identity needs a role that can request a user delegation key, such as Storage Blob Data Contributor or Storage Blob Delegator, assigned on the storage account or higher: a role on a single container is not enough.
+- `providesTemporaryUrls()` returns `true` for token-based credentials. Signing needs the storage account name from the endpoint, so keep the default `{account}.blob.core.windows.net` endpoint and set `temporary_url` to serve the URLs from a custom domain.
 - `url()` on a non-public container signs a URL for 1000 years, which needs a shared key. With token-based credentials, set `is_public_container` or use `temporaryUrl()`.
 - To override the cloud authority (e.g. sovereign clouds), set `authority_host` (defaults to `login.microsoftonline.com`).
 

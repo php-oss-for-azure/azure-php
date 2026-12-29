@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace AzureOss\Storage\Blob;
 
 use AzureOss\Identity\TokenCredential;
+use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageExceptionDeserializer;
+use AzureOss\Storage\Blob\Exceptions\DeserializationException;
 use AzureOss\Storage\Blob\Exceptions\InvalidConnectionStringException;
 use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
 use AzureOss\Storage\Blob\Models\BlobBatchClientOptions;
@@ -186,6 +188,9 @@ final class BlobServiceClient
      * The client must authenticate with a Microsoft Entra ID {@see TokenCredential}. A SAS signed with
      * the key grants at most the permissions that identity holds. The key can sign any number of SAS
      * tokens until it expires, so reuse it instead of requesting one per SAS.
+     *
+     * @throws BlobStorageException When the service refuses the request, for example because the identity may not request a key.
+     * @throws DeserializationException When the response cannot be read.
      */
     public function getUserDelegationKey(BlobGetUserDelegationKeyOptions $options): UserDelegationKey
     {

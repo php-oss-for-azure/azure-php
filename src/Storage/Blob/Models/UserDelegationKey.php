@@ -40,6 +40,11 @@ final class UserDelegationKey
     public static function fromXml(\SimpleXMLElement $xml): self
     {
         $delegatedUserTenantId = (string) $xml->SignedDelegatedUserTid;
+        $value = (string) $xml->Value;
+
+        if ($value === '') {
+            throw new DeserializationException('Azure returned a user delegation key without a value.');
+        }
 
         return new self(
             (string) $xml->SignedOid,
@@ -48,13 +53,17 @@ final class UserDelegationKey
             self::deserializeDate((string) $xml->SignedExpiry),
             (string) $xml->SignedService,
             (string) $xml->SignedVersion,
-            (string) $xml->Value,
+            $value,
             $delegatedUserTenantId !== '' ? $delegatedUserTenantId : null,
         );
     }
 
     private static function deserializeDate(string $value): \DateTimeImmutable
     {
+        if ($value === '') {
+            throw new DeserializationException('Azure returned a user delegation key without a start or expiry date.');
+        }
+
         try {
             return new \DateTimeImmutable($value);
         } catch (\Exception $e) {

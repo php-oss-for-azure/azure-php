@@ -41,7 +41,7 @@ final class UserDelegationKeyTest extends TestCase
     public function it_reads_the_delegated_user_tenant(): void
     {
         $key = UserDelegationKey::fromXml(new \SimpleXMLElement(
-            '<UserDelegationKey><SignedStart>2026-11-27T10:00:00Z</SignedStart><SignedExpiry>2026-11-27T11:00:00Z</SignedExpiry><SignedDelegatedUserTid>33333333-3333-3333-3333-333333333333</SignedDelegatedUserTid></UserDelegationKey>',
+            '<UserDelegationKey><SignedStart>2026-11-27T10:00:00Z</SignedStart><SignedExpiry>2026-11-27T11:00:00Z</SignedExpiry><SignedDelegatedUserTid>33333333-3333-3333-3333-333333333333</SignedDelegatedUserTid><Value>a2V5</Value></UserDelegationKey>',
         ));
 
         self::assertSame('33333333-3333-3333-3333-333333333333', $key->signedDelegatedUserTenantId);
@@ -51,9 +51,32 @@ final class UserDelegationKeyTest extends TestCase
     public function it_rejects_a_malformed_date(): void
     {
         $this->expectException(DeserializationException::class);
+        $this->expectExceptionMessage('malformed date');
 
         UserDelegationKey::fromXml(new \SimpleXMLElement(
-            '<UserDelegationKey><SignedStart>not a date</SignedStart><SignedExpiry>2026-11-27T11:00:00Z</SignedExpiry></UserDelegationKey>',
+            '<UserDelegationKey><SignedStart>not a date</SignedStart><SignedExpiry>2026-11-27T11:00:00Z</SignedExpiry><Value>a2V5</Value></UserDelegationKey>',
+        ));
+    }
+
+    #[Test]
+    public function it_rejects_a_missing_date(): void
+    {
+        $this->expectException(DeserializationException::class);
+        $this->expectExceptionMessage('without a start or expiry date');
+
+        UserDelegationKey::fromXml(new \SimpleXMLElement(
+            '<UserDelegationKey><SignedStart>2026-11-27T10:00:00Z</SignedStart><Value>a2V5</Value></UserDelegationKey>',
+        ));
+    }
+
+    #[Test]
+    public function it_rejects_a_missing_value(): void
+    {
+        $this->expectException(DeserializationException::class);
+        $this->expectExceptionMessage('without a value');
+
+        UserDelegationKey::fromXml(new \SimpleXMLElement(
+            '<UserDelegationKey><SignedStart>2026-11-27T10:00:00Z</SignedStart><SignedExpiry>2026-11-27T11:00:00Z</SignedExpiry></UserDelegationKey>',
         ));
     }
 }

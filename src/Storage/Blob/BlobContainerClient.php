@@ -431,12 +431,18 @@ final class BlobContainerClient
      */
     public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
     {
-        return $this->withSas(
-            $this->sasBuilderForContainer($blobSasBuilder)->buildWithUserDelegationKey(
-                $userDelegationKey,
-                $this->accountName(),
-            ),
+        $sas = $this->sasBuilderForContainer($blobSasBuilder)->buildWithUserDelegationKey($userDelegationKey, $this->accountName());
+
+        // A SAS the client URI already carries is not part of what the key signs, and would make the new one invalid.
+        $existingQuery = array_diff_key(
+            Query::parse($this->uri->getQuery()),
+            array_flip(BlobSasBuilder::QUERY_PARAMETERS),
         );
+
+        return $this->uri->withQuery(Query::build([
+            ...$existingQuery,
+            ...Query::parse($sas),
+        ]));
     }
 
     /**
