@@ -328,7 +328,8 @@ class AzureStorageBlobAdapterTest extends TestCase
             $driver->get('token-test.txt'),
         );
 
-        self::assertFalse($driver->providesTemporaryUrls());
+        // A Microsoft Entra ID credential signs temporary URLs with a user delegation key.
+        self::assertTrue($driver->providesTemporaryUrls());
     }
 
     #[Test]
@@ -356,7 +357,8 @@ class AzureStorageBlobAdapterTest extends TestCase
             $driver->get('certificate-test.txt'),
         );
 
-        self::assertFalse($driver->providesTemporaryUrls());
+        // A Microsoft Entra ID credential signs temporary URLs with a user delegation key.
+        self::assertTrue($driver->providesTemporaryUrls());
     }
 
     #[Test]
@@ -628,7 +630,7 @@ class AzureStorageBlobAdapterTest extends TestCase
 
         $disk = Storage::disk('azure-client-certificate');
         self::assertInstanceOf(AzureStorageBlobAdapter::class, $disk);
-        self::assertFalse($disk->providesTemporaryUrls());
+        self::assertTrue($disk->providesTemporaryUrls());
     }
 
     #[Test]

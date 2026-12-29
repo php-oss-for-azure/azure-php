@@ -44,6 +44,7 @@ use AzureOss\Storage\Common\ApiVersion;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
 use AzureOss\Storage\Common\Models\ETag;
 use AzureOss\Tests\Storage\CreatesTempFiles;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\StreamDecoratorTrait;
 use GuzzleHttp\Psr7\Uri;
@@ -66,7 +67,7 @@ class BlobClientTest extends TestCase
 
     protected function setUp(): void
     {
-        Server::start();
+        TestServer::start();
 
         $uri = new Uri(Server::$url.'/devstoreaccount1');
         $service = new BlobServiceClient($uri);
@@ -76,7 +77,7 @@ class BlobClientTest extends TestCase
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
     }
 
     #[Test]

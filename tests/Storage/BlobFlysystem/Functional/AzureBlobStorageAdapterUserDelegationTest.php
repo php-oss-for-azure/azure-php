@@ -10,6 +10,7 @@ use AzureOss\Identity\TokenRequestContext;
 use AzureOss\Storage\Blob\BlobContainerClient;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
 use AzureOss\Storage\BlobFlysystem\AzureBlobStorageAdapter;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Query;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -23,12 +24,12 @@ final class AzureBlobStorageAdapterUserDelegationTest extends TestCase
 {
     protected function setUp(): void
     {
-        Server::start();
+        TestServer::start();
     }
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
     }
 
     #[Test]

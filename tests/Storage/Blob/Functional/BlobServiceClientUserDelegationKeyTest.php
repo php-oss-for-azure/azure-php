@@ -6,6 +6,7 @@ namespace AzureOss\Tests\Storage\Blob\Functional;
 
 use AzureOss\Storage\Blob\BlobServiceClient;
 use AzureOss\Storage\Blob\Models\BlobGetUserDelegationKeyOptions;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Query;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -19,14 +20,14 @@ final class BlobServiceClientUserDelegationKeyTest extends TestCase
 
     protected function setUp(): void
     {
-        Server::start();
+        TestServer::start();
 
-        $this->service = new BlobServiceClient(new Uri(Server::$url.'/devstoreaccount1'));
+        $this->service = new BlobServiceClient(new Uri(Server::$url.'devstoreaccount1'));
     }
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
     }
 
     #[Test]

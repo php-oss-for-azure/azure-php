@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AzureOss\Tests\Storage\BlobLaravel\Integration;
 
 use AzureOss\Storage\BlobLaravel\AzureStorageBlobServiceProvider;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Server\Server;
 use Illuminate\Support\Facades\Storage;
@@ -23,12 +24,12 @@ final class AzureStorageBlobRetryTest extends TestCase
     {
         parent::setUp();
 
-        Server::start();
+        TestServer::start();
     }
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
 
         parent::tearDown();
     }

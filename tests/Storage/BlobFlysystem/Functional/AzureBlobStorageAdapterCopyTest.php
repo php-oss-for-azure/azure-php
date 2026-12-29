@@ -9,6 +9,7 @@ use AzureOss\Identity\TokenCredential;
 use AzureOss\Identity\TokenRequestContext;
 use AzureOss\Storage\Blob\BlobContainerClient;
 use AzureOss\Storage\BlobFlysystem\AzureBlobStorageAdapter;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Server\Server;
@@ -20,12 +21,12 @@ final class AzureBlobStorageAdapterCopyTest extends TestCase
 {
     protected function setUp(): void
     {
-        Server::start();
+        TestServer::start();
     }
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
     }
 
     #[Test]

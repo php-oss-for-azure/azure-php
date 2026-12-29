@@ -10,6 +10,7 @@ use AzureOss\Identity\TokenRequestContext;
 use AzureOss\Storage\File\Share\Exceptions\ShareStorageException;
 use AzureOss\Storage\File\Share\Models\ShareGetUserDelegationKeyOptions;
 use AzureOss\Storage\File\Share\ShareServiceClient;
+use AzureOss\Tests\Storage\TestServer;
 use GuzzleHttp\Psr7\Query;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -23,7 +24,7 @@ final class ShareServiceClientUserDelegationKeyTest extends TestCase
 
     protected function setUp(): void
     {
-        Server::start();
+        TestServer::start();
 
         $credential = new class implements TokenCredential
         {
@@ -38,7 +39,7 @@ final class ShareServiceClientUserDelegationKeyTest extends TestCase
 
     protected function tearDown(): void
     {
-        Server::stop();
+        TestServer::stop();
     }
 
     #[Test]
