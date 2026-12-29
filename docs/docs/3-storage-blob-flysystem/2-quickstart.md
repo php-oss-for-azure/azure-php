@@ -172,3 +172,4 @@ Supported `httpHeaders` keys for temporary URLs:
 - Azure Blob Storage does not support Unix-style visibility metadata. Calling `setVisibility()` throws by default.
 - Azure Blob Storage does not have real directories; directory operations are path-prefix based.
 - SAS-based URLs (`temporaryUrl()` and non-public `publicUrl()`) require credentials that can sign SAS tokens.
+- `copy()` and `move()` copy server-side for public containers, shared key credentials and Microsoft Entra ID credentials. With other credentials, such as a SAS-bearing connection string, the adapter downloads the blob and uploads it again.
