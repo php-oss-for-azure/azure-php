@@ -116,7 +116,7 @@ $service = new BlobServiceClient(
     new DefaultAzureCredential()
 );
 
-// The key can sign SAS tokens until it expires, at most seven days ahead. Reuse it rather than requesting one per SAS.
+// Reuse the key for every SAS until it expires. A SAS cannot outlive its key.
 $key = $service->getUserDelegationKey(
     new BlobGetUserDelegationKeyOptions(expiresOn: new \\DateTimeImmutable('+1 hour'))
 );
@@ -129,9 +129,6 @@ $uploadSas = $blob->generateUserDelegationSasUri(
         ->setExpiresOn(new \\DateTimeImmutable('+15 minutes')),
     $key
 );
-
-// A SAS cannot outlive the key that signs it. With a custom domain the account name is not in the URL:
-// sign with BlobSasBuilder::buildWithUserDelegationKey($key, $accountName) instead.
 `,
     },
     {
