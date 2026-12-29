@@ -26,7 +26,8 @@ final class AzureStorageQueueConfig
      *     time_to_live?: int,
      *     timeout?: int,
      *     after_commit?: bool,
-     *     create_queue?: bool
+     *     create_queue?: bool,
+     *     max_retry_attempts?: int
      * } $config
      */
     public static function validate(array &$config): void
@@ -43,6 +44,7 @@ final class AzureStorageQueueConfig
         self::assertInt($config, 'timeout');
         self::assertBool($config, 'after_commit');
         self::assertBool($config, 'create_queue');
+        self::assertInt($config, 'max_retry_attempts');
 
         $hasConnectionString = isset($config['connection_string']) && $config['connection_string'] !== '';
         $hasSharedKey = isset($config['account_name'], $config['account_key'])

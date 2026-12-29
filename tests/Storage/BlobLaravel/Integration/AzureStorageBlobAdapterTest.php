@@ -250,7 +250,8 @@ class AzureStorageBlobAdapterTest extends TestCase
         self::assertTrue($driver->exists('temp-upload-test.txt'));
         self::assertEquals($content, $driver->get('temp-upload-test.txt'));
 
-        self::assertCount(4, $driver->allFiles());
+        $filesBeforeDelete = $driver->allFiles();
+        self::assertCount(4, $filesBeforeDelete);
         $driver->deleteDirectory('');
         self::assertCount(0, $driver->allFiles());
     }
@@ -902,6 +903,7 @@ class AzureStorageBlobAdapterTest extends TestCase
                 'timeout' => 30,
                 'connect_timeout' => 10,
                 'verify_ssl' => false,
+                'max_retry_attempts' => 3,
             ],
         ]);
 
@@ -925,6 +927,24 @@ class AzureStorageBlobAdapterTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('[timeout]');
+
+        Storage::disk('azure');
+    }
+
+    #[Test]
+    public function it_rejects_a_non_integer_max_retry_attempts(): void
+    {
+        config([
+            'filesystems.disks.azure' => [
+                'driver' => 'azure-storage-blob',
+                'connection_string' => 'DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;',
+                'container' => 'noop',
+                'max_retry_attempts' => '3',
+            ],
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('[max_retry_attempts]');
 
         Storage::disk('azure');
     }

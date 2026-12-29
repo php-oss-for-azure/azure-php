@@ -43,7 +43,7 @@ trait RetryableAssertions
     /**
      * Retry a callback until it returns true or timeout is reached
      *
-     * @param  callable  $callback  The condition to check
+     * @param  callable(): bool  $callback  The condition to check
      * @param  int  $maxAttempts  Maximum number of retry attempts
      * @param  int  $delayMs  Delay between attempts in milliseconds
      * @param  string|null  $message  Failure message
@@ -54,25 +54,20 @@ trait RetryableAssertions
         int $delayMs = 1000,
         ?string $message = null
     ): void {
-        $attempt = 0;
+        $result = false;
 
-        while ($attempt < $maxAttempts) {
+        for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
             $result = $callback();
             if ($result) {
-                Assert::assertTrue($result);
-
-                return;
+                break;
             }
             usleep($delayMs * 1000);
-            $attempt++;
         }
 
-        $message = $message ?? sprintf(
+        Assert::assertTrue($result, $message ?? sprintf(
             'Condition not met after %d attempts (%dms total)',
             $maxAttempts,
             $maxAttempts * $delayMs
-        );
-
-        Assert::fail($message);
+        ));
     }
 }
