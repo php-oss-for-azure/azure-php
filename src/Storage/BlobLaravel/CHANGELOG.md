@@ -5,7 +5,7 @@
 ### Added
 
 - Added the `max_retry_attempts` disk option to limit or disable automatic retries.
-- `temporaryUrl()` and `temporaryUploadUrl()` now work with Microsoft Entra ID credentials by signing a user delegation SAS, valid for at most 7 days, and `providesTemporaryUrls()` returns `true` for them.
+- `temporaryUrl()` and `temporaryUploadUrl()` now work with Microsoft Entra ID credentials by signing a user delegation SAS, valid for at most 7 days less 5 minutes, and `providesTemporaryUrls()` returns `true` for them.
 
 ### Changed
 

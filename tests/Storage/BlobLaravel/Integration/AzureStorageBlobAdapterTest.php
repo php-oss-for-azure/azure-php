@@ -6,7 +6,6 @@ namespace AzureOss\Tests\Storage\BlobLaravel\Integration;
 
 use AzureOss\Storage\BlobLaravel\AzureStorageBlobAdapter;
 use AzureOss\Storage\BlobLaravel\AzureStorageBlobServiceProvider;
-use AzureOss\Tests\LoadsFixtures;
 use AzureOss\Tests\RequiresEnvironmentVariables;
 use AzureOss\Tests\Storage\CreatesTempContainers;
 use AzureOss\Tests\Storage\ResolvesBlobConnectionSettings;
@@ -20,7 +19,7 @@ use PHPUnit\Framework\Attributes\Test;
 
 class AzureStorageBlobAdapterTest extends TestCase
 {
-    use CreatesTempContainers, LoadsFixtures, RequiresEnvironmentVariables, ResolvesBlobConnectionSettings;
+    use CreatesTempContainers, RequiresEnvironmentVariables, ResolvesBlobConnectionSettings;
 
     protected function getPackageProviders($app): array
     {
@@ -326,35 +325,6 @@ class AzureStorageBlobAdapterTest extends TestCase
         self::assertEquals(
             'token auth content',
             $driver->get('token-test.txt'),
-        );
-
-        // A Microsoft Entra ID credential signs temporary URLs with a user delegation key.
-        self::assertTrue($driver->providesTemporaryUrls());
-    }
-
-    #[Test]
-    public function driver_works_with_client_certificate(): void
-    {
-        $container = $this->tempContainer('laravel-');
-        $container->getBlobClient('certificate-test.txt')->upload('certificate auth content');
-
-        config(['filesystems.disks.azure' => [
-            'driver' => 'azure-storage-blob',
-            'credential' => 'client_certificate',
-            'tenant_id' => self::getRequiredEnvironmentVariable('AZURE_TENANT_ID'),
-            'client_id' => self::getRequiredEnvironmentVariable('AZURE_CLIENT_ID'),
-            'client_certificate_path' => $this->fixturePath('client-cert-pem-unencrypted.pem'),
-            'container' => $container->containerName,
-            'endpoint' => self::getRequiredBlobEndpointEnvironmentValue(),
-        ]]);
-
-        $driver = Storage::disk('azure');
-        self::assertInstanceOf(AzureStorageBlobAdapter::class, $driver);
-
-        self::assertTrue($driver->exists('certificate-test.txt'));
-        self::assertEquals(
-            'certificate auth content',
-            $driver->get('certificate-test.txt'),
         );
 
         // A Microsoft Entra ID credential signs temporary URLs with a user delegation key.

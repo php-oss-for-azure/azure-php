@@ -147,6 +147,35 @@ final class AzureBlobStorageAdapterUserDelegationTest extends TestCase
     }
 
     #[Test]
+    public function temporary_url_keeps_clear_of_the_seven_day_limit(): void
+    {
+        Server::enqueue([new Response(501)]);
+
+        try {
+            $this->adapter()->temporaryUrl('a.pdf', new \DateTimeImmutable('+7 days'), new Config);
+
+            self::fail('Expected a URL that is valid for exactly 7 days to fail.');
+        } catch (UnableToGenerateTemporaryUrl $e) {
+            self::assertStringContainsString('less 5 minutes', $e->getMessage());
+        }
+
+        self::assertCount(0, Server::received());
+    }
+
+    #[Test]
+    public function a_url_just_inside_the_limit_gets_a_key_that_expires_with_it(): void
+    {
+        Server::enqueue([$this->keyResponse('+7 days -6 minutes')]);
+
+        $this->adapter()->temporaryUrl('a.pdf', new \DateTimeImmutable('+7 days -6 minutes'), new Config);
+
+        $body = new \SimpleXMLElement((string) Server::received()[0]->getBody());
+        $expiry = (new \DateTimeImmutable((string) $body->Expiry))->getTimestamp();
+        self::assertLessThanOrEqual(time() + 7 * 86400 - 300, $expiry);
+        self::assertGreaterThanOrEqual(time() + 7 * 86400 - 420, $expiry);
+    }
+
+    #[Test]
     public function a_refused_key_request_is_reported_as_a_temporary_url_failure(): void
     {
         Server::enqueue([
