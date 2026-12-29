@@ -10,6 +10,7 @@ use AzureOss\Identity\TokenCredential;
 use AzureOss\Identity\TokenRequestContext;
 use AzureOss\Storage\Blob\BlobClient;
 use AzureOss\Storage\Blob\BlobServiceClient;
+use AzureOss\Storage\Blob\Models\BatchDeleteBlobOptions;
 use AzureOss\Storage\Blob\Specialized\BlobBatchClient;
 use GuzzleHttp\Psr7\Uri;
 use PHPUnit\Framework\Attributes\Test;
@@ -18,16 +19,16 @@ use PHPUnit\Framework\TestCase;
 final class BlobBatchTest extends TestCase
 {
     #[Test]
-    public function count_returns_number_of_operations(): void
+    public function request_count_returns_number_of_operations(): void
     {
         $batch = self::batchClient()->createBatch();
 
-        self::assertCount(0, $batch);
+        self::assertSame(0, $batch->getRequestCount());
 
-        $batch->deleteBlob('a.txt');
-        $batch->deleteBlob('b.txt');
+        $batch->deleteBlob('container', 'a.txt');
+        $batch->deleteBlobByUri(new Uri('https://account.example.invalid/container/b.txt'));
 
-        self::assertCount(2, $batch);
+        self::assertSame(2, $batch->getRequestCount());
     }
 
     #[Test]
@@ -42,66 +43,86 @@ final class BlobBatchTest extends TestCase
     }
 
     #[Test]
-    public function delete_blob_rejects_more_than_256_operations(): void
+    public function delete_blob_rejects_another_container_on_container_batch_client(): void
     {
         $batch = self::batchClient()->createBatch();
 
-        foreach (range(1, BlobBatchClient::MAX_BATCH_SIZE) as $i) {
-            $batch->deleteBlob("blob-{$i}");
-        }
-
         try {
-            $batch->deleteBlob('one-too-many');
+            $batch->deleteBlob('other', 'a.txt');
 
-            self::fail('Expected adding a 257th operation to fail.');
+            self::fail('Expected adding a blob from another container to fail.');
         } catch (\InvalidArgumentException $e) {
-            self::assertSame('A batch can contain at most 256 operations.', $e->getMessage());
+            self::assertSame('Container "other" is not the container "container" of the batch client.', $e->getMessage());
         }
 
-        self::assertCount(256, $batch);
+        self::assertSame(0, $batch->getRequestCount());
     }
 
     #[Test]
-    public function delete_blob_rejects_blob_client_from_another_container(): void
+    public function delete_blob_by_uri_rejects_blob_from_another_container(): void
     {
         $service = new BlobServiceClient(new Uri('https://account.example.invalid'));
         $batch = $service->getContainerClient('container')->getBlobBatchClient()->createBatch();
 
         try {
-            $batch->deleteBlob($service->getContainerClient('other')->getBlobClient('a.txt'));
+            $batch->deleteBlobByUri($service->getContainerClient('other')->getBlobClient('a.txt'));
 
             self::fail('Expected adding a blob from another container to fail.');
         } catch (\InvalidArgumentException $e) {
-            self::assertSame('Blob "a.txt" is not in container "container".', $e->getMessage());
+            self::assertSame('Blob URI "https://account.example.invalid/other/a.txt" is not in container "container".', $e->getMessage());
         }
 
-        self::assertCount(0, $batch);
+        self::assertSame(0, $batch->getRequestCount());
     }
 
     #[Test]
-    public function delete_blob_rejects_blob_client_on_another_endpoint(): void
+    public function delete_blob_by_uri_rejects_blob_on_another_endpoint(): void
     {
         $batch = self::batchClient()->createBatch();
 
         try {
-            $batch->deleteBlob(new BlobClient(new Uri('https://account.secondary.example.invalid/container/a.txt')));
+            $batch->deleteBlobByUri(new BlobClient(new Uri('https://account.secondary.example.invalid/container/a.txt')));
 
             self::fail('Expected adding a blob on another endpoint to fail.');
         } catch (\InvalidArgumentException $e) {
-            self::assertSame('Blob client for "a.txt" points at a different endpoint than the batch client.', $e->getMessage());
+            self::assertSame('Blob URI "https://account.secondary.example.invalid/container/a.txt" points at a different endpoint than the batch client.', $e->getMessage());
         }
 
-        self::assertCount(0, $batch);
+        self::assertSame(0, $batch->getRequestCount());
     }
 
     #[Test]
-    public function delete_blob_rejects_empty_name(): void
+    public function delete_blob_by_uri_rejects_uri_that_names_no_blob(): void
+    {
+        $containerBatch = self::batchClient()->createBatch();
+        $accountBatch = (new BlobServiceClient(new Uri('https://account.example.invalid')))->getBlobBatchClient()->createBatch();
+
+        foreach ([
+            [$containerBatch, 'https://account.example.invalid/container/'],
+            [$accountBatch, 'https://account.example.invalid/container'],
+            [$accountBatch, 'https://account.example.invalid/container/'],
+        ] as [$batch, $uri]) {
+            try {
+                $batch->deleteBlobByUri(new Uri($uri));
+
+                self::fail("Expected adding \"{$uri}\" to fail.");
+            } catch (\InvalidArgumentException $e) {
+                self::assertSame("URI \"{$uri}\" does not name a blob.", $e->getMessage());
+            }
+        }
+
+        self::assertSame(0, $containerBatch->getRequestCount());
+        self::assertSame(0, $accountBatch->getRequestCount());
+    }
+
+    #[Test]
+    public function delete_blob_rejects_empty_names(): void
     {
         $batch = self::batchClient()->createBatch();
 
         foreach (['', '/', '//'] as $name) {
             try {
-                $batch->deleteBlob($name);
+                $batch->deleteBlob('container', $name);
 
                 self::fail("Expected adding \"{$name}\" to fail.");
             } catch (\InvalidArgumentException $e) {
@@ -109,27 +130,40 @@ final class BlobBatchTest extends TestCase
             }
         }
 
-        self::assertCount(0, $batch);
+        try {
+            $batch->deleteBlob('', 'a.txt');
+
+            self::fail('Expected an empty container name to fail.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertSame('Container name cannot be empty.', $e->getMessage());
+        }
+
+        self::assertSame(0, $batch->getRequestCount());
     }
 
     #[Test]
-    public function account_batch_client_requires_container_in_name(): void
+    public function delete_blob_rejects_version_and_snapshot_together(): void
     {
-        $batch = (new BlobServiceClient(new Uri('https://account.example.invalid')))->getBlobBatchClient()->createBatch();
+        $batch = self::batchClient()->createBatch();
 
-        foreach (['a.txt', '/a.txt', 'container/'] as $name) {
-            try {
-                $batch->deleteBlob($name);
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('A blob delete can select a version or a snapshot, not both.');
 
-                self::fail("Expected adding \"{$name}\" to fail.");
-            } catch (\InvalidArgumentException $e) {
-                self::assertSame("Blob name \"{$name}\" must be \"<container>/<blob>\" for a storage account batch client.", $e->getMessage());
-            }
-        }
+        $batch->deleteBlob('container', 'a.txt', new BatchDeleteBlobOptions(
+            versionId: '2026-06-28T10:20:30.7654321Z',
+            snapshot: '2026-06-28T10:20:30.1234567Z',
+        ));
+    }
 
-        $batch->deleteBlob('container/a.txt');
+    #[Test]
+    public function delete_blobs_rejects_blob_names_on_account_batch_client(): void
+    {
+        $client = (new BlobServiceClient(new Uri('https://account.example.invalid')))->getBlobBatchClient();
 
-        self::assertCount(1, $batch);
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('A storage account batch client cannot tell the container of blob name "container/a.txt".');
+
+        $client->deleteBlobsAsync(['container/a.txt']);
     }
 
     #[Test]

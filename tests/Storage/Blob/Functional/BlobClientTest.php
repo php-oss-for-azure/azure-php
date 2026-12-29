@@ -12,8 +12,10 @@ use AzureOss\Storage\Blob\BlobContainerClient;
 use AzureOss\Storage\Blob\BlobServiceClient;
 use AzureOss\Storage\Blob\Exceptions\BlobBatchException;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
+use AzureOss\Storage\Blob\Exceptions\DeserializationException;
 use AzureOss\Storage\Blob\Models\AbortCopyFromUriOptions;
 use AzureOss\Storage\Blob\Models\AcquireBlobLeaseOptions;
+use AzureOss\Storage\Blob\Models\BatchDeleteBlobOptions;
 use AzureOss\Storage\Blob\Models\BlobContainerInclude;
 use AzureOss\Storage\Blob\Models\BlobErrorCode;
 use AzureOss\Storage\Blob\Models\BlobHttpHeaders;
@@ -1124,7 +1126,7 @@ XML),
 
         $service = new BlobServiceClient(self::serverUri('/devstoreaccount1'));
         $service->getBlobBatchClient()->deleteBlobs([
-            'first/a.txt',
+            $service->getContainerClient('first')->getBlobClient('a.txt')->uri,
             $service->getContainerClient('second')->getBlobClient('b.txt'),
         ]);
 
@@ -1228,7 +1230,8 @@ XML),
             self::fail('Expected the batch to fail.');
         } catch (BlobBatchException $e) {
             self::assertSame([1, 2], array_column($e->failures, 'index'));
-            self::assertSame(['missing.txt', 'leased.txt'], array_column($e->failures, 'blob'));
+            self::assertSame(['test', 'test'], array_column($e->failures, 'containerName'));
+            self::assertSame(['missing.txt', 'leased.txt'], array_column($e->failures, 'blobName'));
             self::assertSame(BlobErrorCode::BlobNotFound, $e->failures[0]->exception->errorCode);
             self::assertSame(404, $e->failures[0]->exception->statusCode);
             self::assertSame('request-1', $e->failures[0]->exception->requestId);
@@ -1239,7 +1242,7 @@ XML),
             self::assertSame('batch-request', $e->requestId);
             self::assertSame(202, $e->statusCode);
             self::assertSame(
-                '2 of 3 blob batch sub-requests failed: "/devstoreaccount1/test/missing.txt" (BlobNotFound), "/devstoreaccount1/test/leased.txt" (LeaseIdMissing)',
+                '2 of 3 blob batch sub-requests failed: "test/missing.txt" (BlobNotFound), "test/leased.txt" (LeaseIdMissing)',
                 $e->getMessage(),
             );
         }
@@ -1310,12 +1313,12 @@ XML),
 
         $batchClient = $this->batchContainer()->getBlobBatchClient();
         $batch = $batchClient->createBatch();
-        $batch->deleteBlob('a.txt', new DeleteBlobOptions(
+        $batch->deleteBlob('test', 'a.txt', new BatchDeleteBlobOptions(
             conditions: new BlobRequestConditions(leaseId: 'lease-id'),
             snapshotsOption: DeleteSnapshotsOption::INCLUDE_SNAPSHOTS,
         ));
-        $batch->deleteBlob('b.txt');
-        $batch->deleteBlob('c.txt', new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::ONLY_SNAPSHOTS));
+        $batch->deleteBlob('test', 'b.txt');
+        $batch->deleteBlobByUri(self::serverUri('/devstoreaccount1/test/c.txt'), new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::ONLY_SNAPSHOTS));
 
         $batchClient->submitBatch($batch);
 
@@ -1340,7 +1343,7 @@ XML),
 
         $container = $this->batchContainer();
         $batch = $container->getBlobBatchClient()->createBatch();
-        $batch->deleteBlob('a.txt');
+        $batch->deleteBlob('test', 'a.txt');
 
         $container->getBlobBatchClient()->submitBatch($batch);
 
@@ -1353,7 +1356,7 @@ XML),
         Server::enqueue([self::batchResponse([202]), new Response(501)]);
 
         $batch = (new BlobBatchClient(self::serverUri('/devstoreaccount1/test'), containerName: 'test'))->createBatch();
-        $batch->deleteBlob('a.txt');
+        $batch->deleteBlob('test', 'a.txt');
 
         (new BlobBatchClient(self::serverUri('/devstoreaccount1/test'), containerName: 'test'))->submitBatch($batch);
 
@@ -1366,7 +1369,7 @@ XML),
         Server::enqueue([new Response(501)]);
 
         $batch = $this->batchContainer()->getBlobBatchClient()->createBatch();
-        $batch->deleteBlob('a.txt');
+        $batch->deleteBlob('test', 'a.txt');
 
         try {
             (new BlobContainerClient(self::serverUri('/devstoreaccount1/other')))->getBlobBatchClient()->submitBatch($batch);
@@ -1386,7 +1389,7 @@ XML),
 
         $batchClient = $this->batchContainer()->getBlobBatchClient();
         $batch = $batchClient->createBatch();
-        $batch->deleteBlob('a.txt');
+        $batch->deleteBlob('test', 'a.txt');
         $batchClient->submitBatch($batch);
 
         try {
@@ -1407,39 +1410,97 @@ XML),
 
         $batchClient = $this->batchContainer()->getBlobBatchClient();
         $batch = $batchClient->createBatch();
-        $batch->deleteBlob('a.txt');
+        $batch->deleteBlob('test', 'a.txt');
         $batchClient->submitBatch($batch);
 
         try {
-            $batch->deleteBlob('b.txt');
+            $batch->deleteBlob('test', 'b.txt');
 
             self::fail('Expected adding to a submitted batch to fail.');
-        } catch (\LogicException $e) {
+        } catch (\InvalidArgumentException $e) {
             self::assertSame('The batch has already been submitted.', $e->getMessage());
         }
 
-        self::assertCount(1, $batch);
+        self::assertSame(1, $batch->getRequestCount());
     }
 
     #[Test]
-    public function batch_failures_report_blobs_as_given(): void
+    public function batch_failures_report_container_and_blob_names(): void
     {
         Server::enqueue([self::batchResponse([202, 404, 404, 404]), new Response(501)]);
 
         $service = new BlobServiceClient(self::serverUri('/devstoreaccount1'));
         $snapshot = $service->getContainerClient('other')->getBlobClient('dir/b c.txt')->withSnapshot('2026-06-28T10:20:30.1234567Z');
 
+        $batchClient = $service->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob('test', 'a.txt');
+        $batch->deleteBlob('test', '/a b.txt');
+        $batch->deleteBlobByUri($snapshot, new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::ONLY_SNAPSHOTS));
+        $batch->deleteBlobByUri(self::serverUri('/devstoreaccount1/test/dir/%C3%BC.txt'));
+
         try {
-            $service->getBlobBatchClient()->deleteBlobs(['first' => 'test/a.txt', 'second' => '/test/a b.txt', 'third' => $snapshot, 'fourth' => 'test/dir/'], DeleteSnapshotsOption::ONLY_SNAPSHOTS);
+            $batchClient->submitBatch($batch);
 
             self::fail('Expected the batch to fail.');
         } catch (BlobBatchException $e) {
             self::assertSame([1, 2, 3], array_column($e->failures, 'index'));
-            self::assertSame(['/test/a b.txt', $snapshot, 'test/dir/'], array_column($e->failures, 'blob'));
+            self::assertSame(['test', 'other', 'test'], array_column($e->failures, 'containerName'));
+            self::assertSame(['a b.txt', 'dir/b c.txt', 'dir/ü.txt'], array_column($e->failures, 'blobName'));
             self::assertSame(
-                '3 of 4 blob batch sub-requests failed: "/devstoreaccount1/test/a b.txt" (BlobNotFound), "/devstoreaccount1/other/dir/b c.txt?snapshot=2026-06-28T10:20:30.1234567Z" (BlobNotFound), "/devstoreaccount1/test/dir/" (BlobNotFound)',
+                '3 of 4 blob batch sub-requests failed: "test/a b.txt" (BlobNotFound), "other/dir/b c.txt" (BlobNotFound), "test/dir/ü.txt" (BlobNotFound)',
                 $e->getMessage(),
             );
+        }
+    }
+
+    #[Test]
+    public function delete_blob_selects_version_or_snapshot_by_name(): void
+    {
+        Server::enqueue([self::batchResponse([202, 202, 202]), new Response(501)]);
+
+        $batchClient = (new BlobServiceClient(self::serverUri('/devstoreaccount1?sv=2025-11-05&sp=d&sig=a%2Bb%3D')))->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob('test', 'a.txt', new BatchDeleteBlobOptions(versionId: '2026-06-28T10:20:30.7654321Z'));
+        $batch->deleteBlob('other', 'dir/b.txt', new BatchDeleteBlobOptions(snapshot: '2026-06-28T10:20:30.1234567Z'));
+        $batch->deleteBlob('test', 'c.txt');
+
+        $batchClient->submitBatch($batch);
+
+        $request = self::singleReceivedRequest();
+        $parts = self::batchSubRequests($request);
+
+        self::assertSame('batch', $this->query($request->getUri())['comp'] ?? null);
+        self::assertStringContainsString("DELETE /devstoreaccount1/test/a.txt?sv=2025-11-05&sp=d&sig=a%2Bb%3D&versionid=2026-06-28T10:20:30.7654321Z HTTP/1.1\r\n", $parts[0]);
+        self::assertStringContainsString("DELETE /devstoreaccount1/other/dir/b.txt?sv=2025-11-05&sp=d&sig=a%2Bb%3D&snapshot=2026-06-28T10:20:30.1234567Z HTTP/1.1\r\n", $parts[1]);
+        self::assertStringContainsString("DELETE /devstoreaccount1/test/c.txt?sv=2025-11-05&sp=d&sig=a%2Bb%3D HTTP/1.1\r\n", $parts[2]);
+    }
+
+    #[Test]
+    public function delete_blobs_sends_256_blobs_in_one_request(): void
+    {
+        Server::enqueue([self::batchResponse(array_fill(0, 256, 202)), new Response(501)]);
+
+        $this->batchContainer()->getBlobBatchClient()->deleteBlobs(array_map(static fn (int $i): string => "{$i}.txt", range(0, 255)));
+
+        $parts = self::batchSubRequests(self::singleReceivedRequest());
+
+        self::assertCount(256, $parts);
+        self::assertStringContainsString("Content-ID: 255\r\n", $parts[255]);
+        self::assertStringContainsString("DELETE /devstoreaccount1/test/255.txt HTTP/1.1\r\n", $parts[255]);
+    }
+
+    #[Test]
+    public function delete_blobs_throws_when_a_sub_response_is_missing(): void
+    {
+        Server::enqueue([self::batchResponse([202]), new Response(501)]);
+
+        try {
+            $this->batchContainer()->getBlobBatchClient()->deleteBlobs(['a.txt', 'b.txt']);
+
+            self::fail('Expected the incomplete batch response to fail.');
+        } catch (DeserializationException $e) {
+            self::assertSame('Blob batch response is missing sub-request 1.', $e->getMessage());
         }
     }
 
@@ -1455,8 +1516,8 @@ XML),
         } catch (BlobBatchException $e) {
             self::assertCount(7, $e->failures);
             self::assertSame(
-                '7 of 7 blob batch sub-requests failed: "/devstoreaccount1/test/0.txt" (BlobNotFound), "/devstoreaccount1/test/1.txt" (BlobNotFound), '
-                .'"/devstoreaccount1/test/2.txt" (BlobNotFound), "/devstoreaccount1/test/3.txt" (BlobNotFound), "/devstoreaccount1/test/4.txt" (BlobNotFound) and 2 more',
+                '7 of 7 blob batch sub-requests failed: "test/0.txt" (BlobNotFound), "test/1.txt" (BlobNotFound), '
+                .'"test/2.txt" (BlobNotFound), "test/3.txt" (BlobNotFound), "test/4.txt" (BlobNotFound) and 2 more',
                 $e->getMessage(),
             );
         }
@@ -1476,7 +1537,7 @@ XML),
 
             self::fail('Expected deleting a blob from another container to fail.');
         } catch (\InvalidArgumentException $e) {
-            self::assertSame('Blob "a.txt" is not in container "test".', $e->getMessage());
+            self::assertSame('Blob URI "'.self::serverUri('/devstoreaccount1/other/a.txt').'" is not in container "test".', $e->getMessage());
         }
 
         self::assertSame([], Server::received());
@@ -1519,8 +1580,6 @@ XML),
     private static function sharedKeyAuthorization(string $stringToSign): string
     {
         $key = base64_decode(self::DEVSTORE_ACCOUNT_KEY, true);
-
-        self::assertIsString($key);
 
         return 'SharedKey devstoreaccount1:'.base64_encode(hash_hmac('sha256', $stringToSign, $key, true));
     }

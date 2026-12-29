@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace AzureOss\Storage\Blob\Specialized;
 
 use AzureOss\Storage\Blob\BlobClient;
+use AzureOss\Storage\Blob\Models\BatchDeleteBlobOptions;
+use AzureOss\Storage\Blob\Models\BlobRequestConditions;
 use AzureOss\Storage\Blob\Models\DeleteBlobOptions;
+use AzureOss\Storage\Blob\Models\DeleteSnapshotsOption;
 use AzureOss\Storage\Blob\Models\RequestConditionSet;
 use GuzzleHttp\Psr7\Query;
 use GuzzleHttp\Psr7\Request;
@@ -15,20 +18,19 @@ use Psr\Http\Message\UriInterface;
 /**
  * Collects blob operations to submit in a single batch request.
  *
- * Create a batch with `BlobBatchClient::createBatch()`, add up to `BlobBatchClient::MAX_BATCH_SIZE` operations,
- * and submit it once with `BlobBatchClient::submitBatch()` or `submitBatchAsync()` through a batch client
- * with the same URI and credential. Adding operations makes no service request.
+ * Create a batch with `BlobBatchClient::createBatch()`, add operations, and submit it once with
+ * `BlobBatchClient::submitBatch()` or `submitBatchAsync()` through a batch client with the same URI
+ * and credential. Adding operations makes no service request. The service accepts up to 256
+ * operations in one batch.
+ *
+ * The batch has no public way to read its operations: `BlobBatchClient` reads them when it submits the batch.
  */
-final class BlobBatch implements \Countable
+final class BlobBatch
 {
-    /** @internal */
-    public const BLOB_SELECTORS = ['snapshot', 'versionid'];
+    private const BLOB_SELECTORS = ['snapshot', 'versionid'];
 
-    /** @var list<RequestInterface> */
-    private array $subRequests = [];
-
-    /** @var list<BlobClient|string> */
-    private array $blobs = [];
+    /** @var list<array{RequestInterface, string, string}> Sub-request, container name and blob name of each operation. */
+    private array $operations = [];
 
     private bool $submitted = false;
 
@@ -42,136 +44,162 @@ final class BlobBatch implements \Countable
     /**
      * Adds a blob delete to the batch.
      *
-     * @param  BlobClient|string  $blob  A blob client in the batch client's scope, which may target a snapshot or version,
-     *                                   or a blob name relative to the batch client's URI: `<blob>` for a container
-     *                                   batch client, `<container>/<blob>` for an account batch client.
+     * @param  string  $containerName  Name of the blob's container. A container batch client only accepts its own container.
+     * @param  string  $blobName  Name of the blob in the container.
+     * @param  BatchDeleteBlobOptions  $options  Conditions, snapshot handling and version or snapshot selection for this blob only.
+     *
+     * @throws \InvalidArgumentException When a name is empty, the container is not the batch client's container, both a version
+     *                                   and a snapshot are selected, or the batch has already been submitted.
+     */
+    public function deleteBlob(string $containerName, string $blobName, BatchDeleteBlobOptions $options = new BatchDeleteBlobOptions): void
+    {
+        $this->assertNotSubmitted();
+
+        if ($containerName === '') {
+            throw new \InvalidArgumentException('Container name cannot be empty.');
+        }
+
+        $blobName = ltrim($blobName, '/');
+
+        if ($blobName === '') {
+            throw new \InvalidArgumentException('Blob name cannot be empty.');
+        }
+
+        if ($options->versionId !== null && $options->snapshot !== null) {
+            throw new \InvalidArgumentException('A blob delete can select a version or a snapshot, not both.');
+        }
+
+        $scopeUri = $this->client->uri;
+        $path = rtrim($scopeUri->getPath(), '/').'/';
+
+        if ($this->client->containerName === null) {
+            $path .= $containerName.'/';
+        } elseif ($containerName !== $this->client->containerName) {
+            throw new \InvalidArgumentException(sprintf(
+                'Container "%s" is not the container "%s" of the batch client.',
+                $containerName,
+                $this->client->containerName,
+            ));
+        }
+
+        $selectors = array_filter(
+            ['snapshot' => $options->snapshot, 'versionid' => $options->versionId],
+            static fn (?string $value): bool => $value !== null && $value !== '',
+        );
+
+        $this->add(
+            $containerName,
+            $blobName,
+            self::withQuery($scopeUri->withPath($path.$blobName), $scopeUri->getQuery(), $selectors),
+            $options->conditions,
+            $options->snapshotsOption,
+        );
+    }
+
+    /**
+     * Adds a blob delete to the batch for a blob given by its URI.
+     *
+     * @param  BlobClient|UriInterface  $blob  URI of a blob in the batch client's scope, or a blob client for it. A `snapshot` or
+     *                                         `versionid` in the URI selects that snapshot or version; any other query string, such
+     *                                         as a SAS, is replaced by the batch client's.
      * @param  DeleteBlobOptions  $options  Conditions and snapshot handling for this blob only.
      *
-     * @throws \InvalidArgumentException When the name is empty or lacks a container, the blob client is outside the batch
-     *                                   client's scope, or the batch already holds `BlobBatchClient::MAX_BATCH_SIZE` operations.
-     * @throws \LogicException When the batch has already been submitted.
+     * @throws \InvalidArgumentException When the URI is outside the batch client's scope or does not name a blob, or the batch has
+     *                                   already been submitted.
      */
-    public function deleteBlob(BlobClient|string $blob, DeleteBlobOptions $options = new DeleteBlobOptions): void
+    public function deleteBlobByUri(BlobClient|UriInterface $blob, DeleteBlobOptions $options = new DeleteBlobOptions): void
     {
-        $this->add($blob, new Request('DELETE', $this->getBlobUri($blob), [
-            ...($options->conditions?->toHeaders('BlobBatch::deleteBlob', RequestConditionSet::ALL) ?? []),
-            ...($options->snapshotsOption === null ? [] : ['x-ms-delete-snapshots' => $options->snapshotsOption->value]),
-        ]));
-    }
+        $this->assertNotSubmitted();
 
-    /** Returns the number of operations in the batch. */
-    public function count(): int
-    {
-        return count($this->subRequests);
-    }
-
-    /**
-     * @return non-empty-list<RequestInterface>
-     *
-     * @internal
-     */
-    public function submitTo(BlobBatchClient $client): array
-    {
-        if ($this->submitted) {
-            throw new \InvalidArgumentException('The batch has already been submitted.');
-        }
-
-        if ((string) $this->client->uri !== (string) $client->uri
-            || $this->client->credential !== $client->credential
-            || $this->client->containerName !== $client->containerName
-        ) {
-            throw new \InvalidArgumentException('The batch was created for a batch client with another URI or credential.');
-        }
-
-        $this->submitted = true;
-
-        if ($this->subRequests === []) {
-            throw new \InvalidArgumentException('Cannot submit an empty batch.');
-        }
-
-        return $this->subRequests;
-    }
-
-    /**
-     * @return list<BlobClient|string>
-     *
-     * @internal
-     */
-    public function blobs(): array
-    {
-        return $this->blobs;
-    }
-
-    private function add(BlobClient|string $blob, RequestInterface $subRequest): void
-    {
-        if ($this->submitted) {
-            throw new \LogicException('The batch has already been submitted.');
-        }
-
-        if (count($this->subRequests) >= BlobBatchClient::MAX_BATCH_SIZE) {
-            throw new \InvalidArgumentException(sprintf('A batch can contain at most %d operations.', BlobBatchClient::MAX_BATCH_SIZE));
-        }
-
-        $this->subRequests[] = $subRequest;
-        $this->blobs[] = $blob;
-    }
-
-    private function getBlobUri(BlobClient|string $blob): UriInterface
-    {
+        $uri = $blob instanceof BlobClient ? $blob->uri : $blob;
         $scopeUri = $this->client->uri;
         $scopePath = rtrim($scopeUri->getPath(), '/').'/';
 
-        if (is_string($blob)) {
-            return $scopeUri->withPath($scopePath.$this->validateBlobName($blob));
+        if ($uri->getAuthority() !== $scopeUri->getAuthority()) {
+            throw new \InvalidArgumentException(sprintf('Blob URI "%s" points at a different endpoint than the batch client.', self::describeUri($uri)));
         }
 
-        if ($blob->uri->getAuthority() !== $scopeUri->getAuthority()) {
-            throw new \InvalidArgumentException(sprintf('Blob client for "%s" points at a different endpoint than the batch client.', $blob->blobName));
-        }
-
-        if (! str_starts_with($blob->uri->getPath(), $scopePath)) {
+        if (! str_starts_with($uri->getPath(), $scopePath)) {
             throw new \InvalidArgumentException(sprintf(
-                'Blob "%s" is not in %s.',
-                $blob->blobName,
+                'Blob URI "%s" is not in %s.',
+                self::describeUri($uri),
                 $this->client->containerName !== null ? "container \"{$this->client->containerName}\"" : 'the storage account',
             ));
         }
 
-        return $blob->uri->withQuery(implode('&', array_filter(
-            [$scopeUri->getQuery(), ...self::blobSelectors($blob->uri)],
-            static fn (string $part): bool => $part !== '',
-        )));
-    }
+        $relativePath = rawurldecode(substr($uri->getPath(), strlen($scopePath)));
 
-    private function validateBlobName(string $blob): string
-    {
-        $name = ltrim($blob, '/');
-
-        if ($name === '') {
-            throw new \InvalidArgumentException('Blob name cannot be empty.');
+        if ($this->client->containerName !== null) {
+            [$containerName, $blobName] = [$this->client->containerName, $relativePath];
+        } else {
+            [$containerName, $blobName] = [...explode('/', $relativePath, 2), ''];
         }
 
-        if ($this->client->containerName === null && ! str_contains(rtrim($name, '/'), '/')) {
-            throw new \InvalidArgumentException(sprintf('Blob name "%s" must be "<container>/<blob>" for a storage account batch client.', $blob));
+        if ($containerName === '' || $blobName === '') {
+            throw new \InvalidArgumentException(sprintf('URI "%s" does not name a blob.', self::describeUri($uri)));
         }
 
-        return $name;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function blobSelectors(UriInterface $uri): array
-    {
         $query = Query::parse($uri->getQuery());
         $selectors = [];
 
         foreach (self::BLOB_SELECTORS as $name) {
             if (is_string($query[$name] ?? null) && $query[$name] !== '') {
-                $selectors[] = "{$name}={$query[$name]}";
+                $selectors[$name] = $query[$name];
             }
         }
 
-        return $selectors;
+        $this->add(
+            $containerName,
+            $blobName,
+            self::withQuery($uri, $scopeUri->getQuery(), $selectors),
+            $options->conditions,
+            $options->snapshotsOption,
+        );
+    }
+
+    /** Returns the number of operations in the batch. */
+    public function getRequestCount(): int
+    {
+        return count($this->operations);
+    }
+
+    private function assertNotSubmitted(): void
+    {
+        if ($this->submitted) {
+            throw new \InvalidArgumentException('The batch has already been submitted.');
+        }
+    }
+
+    private function add(string $containerName, string $blobName, UriInterface $uri, ?BlobRequestConditions $conditions, ?DeleteSnapshotsOption $snapshotsOption): void
+    {
+        $subRequest = new Request('DELETE', $uri, [
+            ...($conditions?->toHeaders('BlobBatch::deleteBlob', RequestConditionSet::ALL) ?? []),
+            ...($snapshotsOption === null ? [] : ['x-ms-delete-snapshots' => $snapshotsOption->value]),
+        ]);
+
+        $this->operations[] = [$subRequest, $containerName, $blobName];
+    }
+
+    /**
+     * Sets the query of a sub-request URI to the batch client's query, such as its SAS, followed by the blob selectors.
+     *
+     * Selectors are sent unencoded, as the service expects them.
+     *
+     * @param  array<string, string>  $selectors
+     */
+    private static function withQuery(UriInterface $uri, string $scopeQuery, array $selectors): UriInterface
+    {
+        $parts = $scopeQuery === '' ? [] : [$scopeQuery];
+
+        foreach ($selectors as $name => $value) {
+            $parts[] = "{$name}={$value}";
+        }
+
+        return $uri->withQuery(implode('&', $parts));
+    }
+
+    private static function describeUri(UriInterface $uri): string
+    {
+        return (string) $uri->withQuery('')->withFragment('');
     }
 }

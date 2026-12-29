@@ -7,8 +7,10 @@ namespace AzureOss\Tests\Storage\Blob\Integration;
 use AzureOss\Storage\Blob\BlobContainerClient;
 use AzureOss\Storage\Blob\BlobServiceClient;
 use AzureOss\Storage\Blob\Exceptions\BlobBatchException;
+use AzureOss\Storage\Blob\Models\BatchDeleteBlobOptions;
 use AzureOss\Storage\Blob\Models\BlobErrorCode;
 use AzureOss\Storage\Blob\Models\BlobInclude;
+use AzureOss\Storage\Blob\Models\BlobRequestConditions;
 use AzureOss\Storage\Blob\Models\DeleteBlobOptions;
 use AzureOss\Storage\Blob\Models\DeleteSnapshotsOption;
 use AzureOss\Storage\Blob\Models\GetBlobsOptions;
@@ -61,7 +63,7 @@ final class BlobBatchClientTest extends TestCase
         $this->uploadBlobs($second, ['b.txt']);
 
         $this->service()->getBlobBatchClient()->deleteBlobs([
-            $first->containerName.'/a.txt',
+            $first->getBlobClient('a.txt')->uri,
             $second->getBlobClient('b.txt'),
         ]);
 
@@ -92,7 +94,8 @@ final class BlobBatchClientTest extends TestCase
             self::fail('Expected deleting a missing blob to fail.');
         } catch (BlobBatchException $e) {
             self::assertSame([1], array_column($e->failures, 'index'));
-            self::assertSame(['missing.txt'], array_column($e->failures, 'blob'));
+            self::assertSame([$container->containerName], array_column($e->failures, 'containerName'));
+            self::assertSame(['missing.txt'], array_column($e->failures, 'blobName'));
             self::assertSame(BlobErrorCode::BlobNotFound, $e->failures[0]->exception->errorCode);
         }
 
@@ -112,7 +115,7 @@ final class BlobBatchClientTest extends TestCase
             self::fail('Expected deleting a leased blob without lease ID to fail.');
         } catch (BlobBatchException $e) {
             self::assertSame([1], array_column($e->failures, 'index'));
-            self::assertSame(['leased.txt'], array_column($e->failures, 'blob'));
+            self::assertSame(['leased.txt'], array_column($e->failures, 'blobName'));
             self::assertSame(BlobErrorCode::LeaseIdMissing, $e->failures[0]->exception->errorCode);
         }
 
@@ -143,9 +146,9 @@ final class BlobBatchClientTest extends TestCase
 
         $batchClient = $container->getBlobBatchClient();
         $batch = $batchClient->createBatch();
-        $batch->deleteBlob('a.txt', new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::INCLUDE_SNAPSHOTS));
-        $batch->deleteBlob($container->getBlobClient('b.txt'), new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::ONLY_SNAPSHOTS));
-        $batch->deleteBlob('c.txt');
+        $batch->deleteBlob($container->containerName, 'a.txt', new BatchDeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::INCLUDE_SNAPSHOTS));
+        $batch->deleteBlobByUri($container->getBlobClient('b.txt'), new DeleteBlobOptions(snapshotsOption: DeleteSnapshotsOption::ONLY_SNAPSHOTS));
+        $batch->deleteBlob($container->containerName, 'c.txt');
 
         $batchClient->submitBatch($batch);
 
@@ -163,6 +166,91 @@ final class BlobBatchClientTest extends TestCase
         $container->getBlobBatchClient()->deleteBlobs([$blob->withSnapshot($snapshot)]);
 
         self::assertSame(['a.txt'], $this->blobNames($container, [BlobInclude::SNAPSHOTS]));
+    }
+
+    #[Test]
+    public function delete_blob_deletes_snapshot_selected_by_name(): void
+    {
+        $container = $this->tempContainer();
+        $this->uploadBlobs($container, ['a.txt']);
+        $snapshot = $container->getBlobClient('a.txt')->createSnapshot()->snapshot;
+
+        $batchClient = $container->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob($container->containerName, 'a.txt', new BatchDeleteBlobOptions(snapshot: $snapshot));
+        $batchClient->submitBatch($batch);
+
+        self::assertSame(['a.txt'], $this->blobNames($container, [BlobInclude::SNAPSHOTS]));
+    }
+
+    #[Test]
+    public function delete_blob_deletes_version_selected_by_name(): void
+    {
+        $container = $this->tempContainer(versions: true);
+        $blob = $container->getBlobClient('versioned.txt');
+        $blob->upload('first version');
+
+        $versionId = $blob->getProperties()->versionId;
+        self::assertNotNull($versionId);
+
+        $blob->upload('second version');
+
+        $batchClient = $container->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob($container->containerName, 'versioned.txt', new BatchDeleteBlobOptions(versionId: $versionId));
+        $batchClient->submitBatch($batch);
+
+        self::assertFalse($blob->withVersion($versionId)->exists());
+        self::assertSame('second version', $blob->downloadStreaming()->content->getContents());
+    }
+
+    #[Test]
+    public function delete_blobs_deletes_version_selected_by_blob_client(): void
+    {
+        $container = $this->tempContainer(versions: true);
+        $blob = $container->getBlobClient('versioned.txt');
+        $blob->upload('first version');
+
+        $versionId = $blob->getProperties()->versionId;
+        self::assertNotNull($versionId);
+
+        $blob->upload('second version');
+
+        $container->getBlobBatchClient()->deleteBlobs([$blob->withVersion($versionId)]);
+
+        self::assertFalse($blob->withVersion($versionId)->exists());
+        self::assertTrue($blob->exists());
+    }
+
+    #[Test]
+    public function submit_batch_applies_conditions_per_blob(): void
+    {
+        $container = $this->tempContainer();
+        $this->uploadBlobs($container, ['matching.txt', 'stale.txt']);
+        $matchingETag = $container->getBlobClient('matching.txt')->getProperties()->eTag;
+        $staleETag = $container->getBlobClient('stale.txt')->getProperties()->eTag;
+        self::assertNotNull($matchingETag);
+        self::assertNotNull($staleETag);
+
+        // Overwriting the blob changes its ETag, so the condition on the old one no longer holds.
+        $container->getBlobClient('stale.txt')->upload('changed');
+
+        $batchClient = $container->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob($container->containerName, 'matching.txt', new BatchDeleteBlobOptions(conditions: new BlobRequestConditions(ifMatch: $matchingETag)));
+        $batch->deleteBlob($container->containerName, 'stale.txt', new BatchDeleteBlobOptions(conditions: new BlobRequestConditions(ifMatch: $staleETag)));
+
+        try {
+            $batchClient->submitBatch($batch);
+
+            self::fail('Expected the delete with a stale ETag to fail.');
+        } catch (BlobBatchException $e) {
+            self::assertSame([1], array_column($e->failures, 'index'));
+            self::assertSame(['stale.txt'], array_column($e->failures, 'blobName'));
+            self::assertSame(BlobErrorCode::ConditionNotMet, $e->failures[0]->exception->errorCode);
+        }
+
+        self::assertSame(['stale.txt'], $this->blobNames($container));
     }
 
     #[Test]
@@ -209,7 +297,10 @@ final class BlobBatchClientTest extends TestCase
             maxAttempts: 30,
         );
 
-        (new BlobServiceClient($sasUri(new AccountSasPermissions(write: true, delete: true))))->getBlobBatchClient()->deleteBlobs([$container->containerName.'/a.txt']);
+        $batchClient = (new BlobServiceClient($sasUri(new AccountSasPermissions(write: true, delete: true))))->getBlobBatchClient();
+        $batch = $batchClient->createBatch();
+        $batch->deleteBlob($container->containerName, 'a.txt');
+        $batchClient->submitBatch($batch);
 
         self::assertSame([], $this->blobNames($container));
     }

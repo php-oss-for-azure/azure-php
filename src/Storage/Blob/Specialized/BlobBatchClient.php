@@ -10,6 +10,7 @@ use AzureOss\Storage\Blob\Exceptions\BlobBatchException;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageException;
 use AzureOss\Storage\Blob\Exceptions\BlobStorageExceptionDeserializer;
 use AzureOss\Storage\Blob\Exceptions\DeserializationException;
+use AzureOss\Storage\Blob\Models\BatchDeleteBlobOptions;
 use AzureOss\Storage\Blob\Models\BlobBatchClientOptions;
 use AzureOss\Storage\Blob\Models\BlobBatchFailure;
 use AzureOss\Storage\Blob\Models\DeleteBlobOptions;
@@ -17,6 +18,7 @@ use AzureOss\Storage\Blob\Models\DeleteSnapshotsOption;
 use AzureOss\Storage\Blob\Requests\BlobBatchRequestBody;
 use AzureOss\Storage\Blob\Responses\BlobBatchResponseBody;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
+use AzureOss\Storage\Common\Middleware\AddXMsDateHeaderMiddleware;
 use AzureOss\Storage\Common\Middleware\ClientFactory;
 use AzureOss\Storage\Common\Middleware\RequestSigner;
 use GuzzleHttp\Client;
@@ -36,25 +38,21 @@ use Psr\Http\Message\UriInterface;
  * and the other operations still apply when some fail. Each operation is authorized on its own with
  * the client's credential or SAS; a SAS needs Write (`w`) permission for the batch request itself
  * and Delete (`d`) permission for each deleted blob.
+ *
+ * The service accepts up to 256 operations and a request body of up to 4 MB per batch, and rejects
+ * a larger batch as a whole.
  */
 final class BlobBatchClient
 {
-    /**
-     * Maximum number of operations in one batch, as enforced by the service.
-     *
-     * The service also limits the request body to 4 MB; that limit is left to the service to enforce.
-     */
-    public const MAX_BATCH_SIZE = 256;
-
     private readonly Client $client;
 
     private readonly ?RequestSigner $signer;
 
     /**
-     * @param  UriInterface  $uri  URI of the container or storage account, including any SAS query string. Blob names are relative to it.
+     * @param  UriInterface  $uri  URI of the container or storage account, including any SAS query string.
      * @param  StorageSharedKeyCredential|TokenCredential|null  $credential  Credential used to authorize the batch and each operation, or null for anonymous/SAS access.
      * @param  string|null  $containerName  Name of the container `$uri` points at, or null when it points at the storage account.
-     *                                      A container batch client takes blob names; an account batch client takes `<container>/<blob>`.
+     *                                      A container batch client only accepts blobs of that container.
      * @param  BlobBatchClientOptions  $options  Client transport and service-version options.
      */
     public function __construct(
@@ -90,7 +88,7 @@ final class BlobBatchClient
      * produce a token throws its own exception.
      *
      * @throws BlobBatchException When the service accepted the batch but one or more operations failed; the others were applied.
-     * @throws BlobStorageException When the service rejected the whole batch, for example because authorization failed; no operation was applied.
+     * @throws BlobStorageException When the service rejected the whole batch, for example because authorization failed or it holds more than 256 operations; no operation was applied.
      * @throws DeserializationException When the batch response cannot be parsed.
      * @throws \InvalidArgumentException When the batch is empty, was already submitted, or belongs to a client with another URI or credential.
      */
@@ -113,8 +111,9 @@ final class BlobBatchClient
      */
     public function submitBatchAsync(BlobBatch $batch): PromiseInterface
     {
-        $subRequests = $batch->submitTo($this);
-        $blobs = $batch->blobs();
+        $operations = self::takeOperations($batch, $this);
+        $subRequests = array_map(static fn (array $operation): RequestInterface => $operation[0], $operations);
+        $blobs = array_map(static fn (array $operation): array => [$operation[1], $operation[2]], $operations);
 
         return Create::promiseFor(null)->then(
             fn (): PromiseInterface => $this->send(array_map($this->signSubRequest(...), $subRequests), $blobs),
@@ -122,20 +121,19 @@ final class BlobBatchClient
     }
 
     /**
-     * Deletes up to `MAX_BATCH_SIZE` blobs in a single request.
+     * Deletes blobs in a single request.
      *
-     * Blobs are given as blob clients in this client's scope, which may target a snapshot or version, or as
-     * names relative to this client's URI: `<blob>` for a container batch client, `<container>/<blob>` for an
-     * account batch client. Use `createBatch()` to give each blob its own conditions. The retry caveat of
-     * `submitBatch()` applies.
+     * Blobs are given as blob URIs or blob clients in this client's scope, which may target a snapshot or version.
+     * A container batch client also takes the names of blobs in its container. Use `createBatch()` to give each
+     * blob its own conditions. The retry caveat of `submitBatch()` applies.
      *
-     * @param  array<BlobClient|string>  $blobs  The blobs to delete; failures report their position in iteration order.
+     * @param  array<BlobClient|UriInterface|string>  $blobs  The blobs to delete; failures report their position in iteration order.
      * @param  DeleteSnapshotsOption|null  $snapshotsOption  How to treat the snapshots of every blob; required to delete a blob that has snapshots.
      *
      * @throws BlobBatchException When the service accepted the batch but one or more blobs could not be deleted; the others were deleted.
-     * @throws BlobStorageException When the service rejected the whole batch, for example because authorization failed; no blob was deleted.
+     * @throws BlobStorageException When the service rejected the whole batch, for example because authorization failed or it holds more than 256 blobs; no blob was deleted.
      * @throws DeserializationException When the batch response cannot be parsed.
-     * @throws \InvalidArgumentException When `$blobs` is empty, holds more than `MAX_BATCH_SIZE` blobs, or holds an invalid name or out-of-scope blob client.
+     * @throws \InvalidArgumentException When `$blobs` is empty, holds an empty name or out-of-scope blob, or holds a name while this is a storage account batch client.
      */
     public function deleteBlobs(array $blobs, ?DeleteSnapshotsOption $snapshotsOption = null): void
     {
@@ -143,30 +141,77 @@ final class BlobBatchClient
     }
 
     /**
-     * Asynchronously deletes up to `MAX_BATCH_SIZE` blobs in a single request.
+     * Asynchronously deletes blobs in a single request.
      *
-     * Throws `\InvalidArgumentException` immediately when `$blobs` is empty, holds more than `MAX_BATCH_SIZE` blobs,
-     * or holds an invalid name or out-of-scope blob client. See `deleteBlobs()` for the accepted blobs and the retry caveat.
+     * Throws `\InvalidArgumentException` immediately when `$blobs` is empty, holds an empty name or out-of-scope blob,
+     * or holds a name while this is a storage account batch client. See `deleteBlobs()` for the accepted blobs and the retry caveat.
      *
-     * @param  array<BlobClient|string>  $blobs  The blobs to delete, as accepted by `deleteBlobs()`.
+     * @param  array<BlobClient|UriInterface|string>  $blobs  The blobs to delete, as accepted by `deleteBlobs()`.
      * @param  DeleteSnapshotsOption|null  $snapshotsOption  How to treat the snapshots of every blob.
      * @return PromiseInterface<void, mixed> Fulfills when every blob was deleted; rejects as described for `submitBatchAsync()`.
      */
     public function deleteBlobsAsync(array $blobs, ?DeleteSnapshotsOption $snapshotsOption = null): PromiseInterface
     {
         $batch = $this->createBatch();
-        $options = new DeleteBlobOptions(snapshotsOption: $snapshotsOption);
 
         foreach ($blobs as $blob) {
-            $batch->deleteBlob($blob, $options);
+            if (! is_string($blob)) {
+                $batch->deleteBlobByUri($blob, new DeleteBlobOptions(snapshotsOption: $snapshotsOption));
+            } elseif ($this->containerName !== null) {
+                $batch->deleteBlob($this->containerName, $blob, new BatchDeleteBlobOptions(snapshotsOption: $snapshotsOption));
+            } else {
+                throw new \InvalidArgumentException(sprintf(
+                    'A storage account batch client cannot tell the container of blob name "%s". Pass a blob URI or blob client, or use createBatch() and deleteBlob().',
+                    $blob,
+                ));
+            }
         }
 
         return $this->submitBatchAsync($batch);
     }
 
     /**
+     * Reads the operations of a batch and marks it submitted.
+     *
+     * `BlobBatch` keeps its operations private; the closure is bound to its scope so that only this client reads them.
+     *
+     * @return non-empty-list<array{RequestInterface, string, string}> Sub-request, container name and blob name of each operation.
+     *
+     * @throws \InvalidArgumentException When the batch is empty, was already submitted, or belongs to a client with another URI or credential.
+     */
+    private static function takeOperations(BlobBatch $batch, BlobBatchClient $client): array
+    {
+        $take = \Closure::bind(
+            static function (BlobBatch $batch, BlobBatchClient $client): array {
+                if ($batch->submitted) {
+                    throw new \InvalidArgumentException('The batch has already been submitted.');
+                }
+
+                if ((string) $batch->client->uri !== (string) $client->uri
+                    || $batch->client->credential !== $client->credential
+                    || $batch->client->containerName !== $client->containerName
+                ) {
+                    throw new \InvalidArgumentException('The batch was created for a batch client with another URI or credential.');
+                }
+
+                $batch->submitted = true;
+
+                if ($batch->operations === []) {
+                    throw new \InvalidArgumentException('Cannot submit an empty batch.');
+                }
+
+                return $batch->operations;
+            },
+            null,
+            BlobBatch::class,
+        );
+
+        return $take($batch, $client);
+    }
+
+    /**
      * @param  non-empty-list<RequestInterface>  $subRequests
-     * @param  list<BlobClient|string>  $blobs
+     * @param  list<array{string, string}>  $blobs
      * @return PromiseInterface<void, mixed>
      */
     private function send(array $subRequests, array $blobs): PromiseInterface
@@ -189,7 +234,7 @@ final class BlobBatchClient
 
             if ($failures !== []) {
                 throw new BlobBatchException(
-                    self::describeFailures($subRequests, $failures),
+                    self::describeFailures(count($subRequests), $failures),
                     $failures,
                     $failures[0]->exception,
                     $response->getHeaderLine('x-ms-request-id') !== '' ? $response->getHeaderLine('x-ms-request-id') : null,
@@ -202,7 +247,7 @@ final class BlobBatchClient
     private function signSubRequest(RequestInterface $subRequest): RequestInterface
     {
         $request = $subRequest
-            ->withHeader('x-ms-date', gmdate('D, d M Y H:i:s T', time()))
+            ->withHeader('x-ms-date', gmdate(AddXMsDateHeaderMiddleware::DATE_FORMAT, time()))
             ->withHeader('Content-Length', '0');
 
         return $this->signer?->sign($request) ?? $request;
@@ -210,7 +255,7 @@ final class BlobBatchClient
 
     /**
      * @param  list<RequestInterface>  $subRequests
-     * @param  list<BlobClient|string>  $blobs
+     * @param  list<array{string, string}>  $blobs
      * @return list<BlobBatchFailure>
      */
     private static function collectFailures(array $subRequests, array $blobs, BlobBatchResponseBody $body): array
@@ -222,7 +267,8 @@ final class BlobBatchClient
                 ?? throw new DeserializationException("Blob batch response is missing sub-request $index.");
 
             if ($response->getStatusCode() >= 300) {
-                $failures[] = new BlobBatchFailure($index, $blobs[$index], self::deserializeFailure($subRequest, $response));
+                [$containerName, $blobName] = $blobs[$index];
+                $failures[] = new BlobBatchFailure($index, $containerName, $blobName, self::deserializeFailure($subRequest, $response));
             }
         }
 
@@ -230,15 +276,15 @@ final class BlobBatchClient
     }
 
     /**
-     * @param  list<RequestInterface>  $subRequests
      * @param  non-empty-list<BlobBatchFailure>  $failures
      */
-    private static function describeFailures(array $subRequests, array $failures): string
+    private static function describeFailures(int $operationCount, array $failures): string
     {
         $described = array_map(
             static fn (BlobBatchFailure $failure): string => sprintf(
-                '"%s" (%s)',
-                self::describeSubRequest($subRequests[$failure->index]),
+                '"%s/%s" (%s)',
+                $failure->containerName,
+                $failure->blobName,
                 $failure->exception->errorCodeValue ?? $failure->exception->statusCode,
             ),
             array_slice($failures, 0, 5),
@@ -248,24 +294,10 @@ final class BlobBatchClient
         return sprintf(
             '%d of %d blob batch sub-requests failed: %s%s',
             count($failures),
-            count($subRequests),
+            $operationCount,
             implode(', ', $described),
             $more > 0 ? " and {$more} more" : '',
         );
-    }
-
-    private static function describeSubRequest(RequestInterface $subRequest): string
-    {
-        $query = Query::parse($subRequest->getUri()->getQuery());
-        $selectors = [];
-
-        foreach (BlobBatch::BLOB_SELECTORS as $name) {
-            if (is_string($query[$name] ?? null)) {
-                $selectors[] = "{$name}={$query[$name]}";
-            }
-        }
-
-        return rawurldecode($subRequest->getUri()->getPath()).($selectors === [] ? '' : '?'.implode('&', $selectors));
     }
 
     private static function deserializeFailure(RequestInterface $request, ResponseInterface $response): BlobStorageException
