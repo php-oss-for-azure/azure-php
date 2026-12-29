@@ -92,7 +92,7 @@ $batch->deleteBlobByUri($container->getBlobClient('draft.txt'));
 $batchClient->submitBatch($batch);
 ```
 
-A batch from a container batch client only accepts blobs of that container. `deleteBlobByUri()` takes a blob URI or blob client with `DeleteBlobOptions`. `getRequestCount()` returns the number of deletes in the batch.
+A batch from a container batch client only accepts blobs of that container. `deleteBlobByUri()` takes a blob URI or blob client with `DeleteBlobOptions`. `count($batch)` returns the number of deletes in the batch.
 
 A batch can be submitted once, through any batch client with the same URI and credential. `deleteBlobsAsync()` and `submitBatchAsync()` send the request asynchronously.
 

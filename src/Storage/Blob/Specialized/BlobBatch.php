@@ -23,7 +23,7 @@ use Psr\Http\Message\UriInterface;
  * and credential. Adding operations makes no service request. The service accepts up to 256
  * operations in one batch.
  */
-final class BlobBatch
+final class BlobBatch implements \Countable
 {
     private const BLOB_SELECTORS = ['snapshot', 'versionid'];
 
@@ -157,7 +157,7 @@ final class BlobBatch
     }
 
     /** Returns the number of operations in the batch. */
-    public function getRequestCount(): int
+    public function count(): int
     {
         return count($this->operations);
     }

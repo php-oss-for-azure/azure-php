@@ -19,16 +19,16 @@ use PHPUnit\Framework\TestCase;
 final class BlobBatchTest extends TestCase
 {
     #[Test]
-    public function request_count_returns_number_of_operations(): void
+    public function count_returns_number_of_operations(): void
     {
         $batch = self::batchClient()->createBatch();
 
-        self::assertSame(0, $batch->getRequestCount());
+        self::assertCount(0, $batch);
 
         $batch->deleteBlob('container', 'a.txt');
         $batch->deleteBlobByUri(new Uri('https://account.example.invalid/container/b.txt'));
 
-        self::assertSame(2, $batch->getRequestCount());
+        self::assertCount(2, $batch);
     }
 
     #[Test]
@@ -55,7 +55,7 @@ final class BlobBatchTest extends TestCase
             self::assertSame('Container "other" is not the container "container" of the batch client.', $e->getMessage());
         }
 
-        self::assertSame(0, $batch->getRequestCount());
+        self::assertCount(0, $batch);
     }
 
     #[Test]
@@ -72,7 +72,7 @@ final class BlobBatchTest extends TestCase
             self::assertSame('Blob URI "https://account.example.invalid/other/a.txt" is not in container "container".', $e->getMessage());
         }
 
-        self::assertSame(0, $batch->getRequestCount());
+        self::assertCount(0, $batch);
     }
 
     #[Test]
@@ -88,7 +88,7 @@ final class BlobBatchTest extends TestCase
             self::assertSame('Blob URI "https://account.secondary.example.invalid/container/a.txt" points at a different endpoint than the batch client.', $e->getMessage());
         }
 
-        self::assertSame(0, $batch->getRequestCount());
+        self::assertCount(0, $batch);
     }
 
     #[Test]
@@ -111,8 +111,8 @@ final class BlobBatchTest extends TestCase
             }
         }
 
-        self::assertSame(0, $containerBatch->getRequestCount());
-        self::assertSame(0, $accountBatch->getRequestCount());
+        self::assertCount(0, $containerBatch);
+        self::assertCount(0, $accountBatch);
     }
 
     #[Test]
@@ -138,7 +138,7 @@ final class BlobBatchTest extends TestCase
             self::assertSame('Container name cannot be empty.', $e->getMessage());
         }
 
-        self::assertSame(0, $batch->getRequestCount());
+        self::assertCount(0, $batch);
     }
 
     #[Test]

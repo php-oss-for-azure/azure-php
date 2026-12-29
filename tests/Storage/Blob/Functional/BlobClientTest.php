@@ -1421,7 +1421,7 @@ XML),
             self::assertSame('The batch has already been submitted.', $e->getMessage());
         }
 
-        self::assertSame(1, $batch->getRequestCount());
+        self::assertCount(1, $batch);
     }
 
     #[Test]
