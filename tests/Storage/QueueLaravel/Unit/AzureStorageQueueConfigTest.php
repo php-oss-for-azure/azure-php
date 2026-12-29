@@ -77,6 +77,19 @@ final class AzureStorageQueueConfigTest extends TestCase
     }
 
     #[Test]
+    public function validate_rejects_a_non_integer_max_retry_attempts(): void
+    {
+        $config = $this->connectionStringConfig([
+            'max_retry_attempts' => '3',
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The [max_retry_attempts] must be an integer');
+
+        AzureStorageQueueConfig::validate($config);
+    }
+
+    #[Test]
     public function validate_rejects_invalid_boolean_types(): void
     {
         $config = $this->connectionStringConfig([
