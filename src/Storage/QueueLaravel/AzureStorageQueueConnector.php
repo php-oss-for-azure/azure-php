@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AzureOss\Storage\QueueLaravel;
 
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
+use AzureOss\Storage\Common\Middleware\HttpClientOptions;
+use AzureOss\Storage\Queue\Models\QueueServiceClientOptions;
 use AzureOss\Storage\Queue\QueueServiceClient;
 use GuzzleHttp\Psr7\Uri;
 use Illuminate\Queue\Connectors\ConnectorInterface;
@@ -24,9 +26,11 @@ final class AzureStorageQueueConnector implements ConnectorInterface
         AzureStorageQueueConfig::validate($typedConfig);
         $config = $typedConfig;
 
+        $options = self::createClientOptions($config['max_retry_attempts'] ?? null);
+
         $connectionString = $config['connection_string'] ?? null;
         if ($connectionString !== null && $connectionString !== '') {
-            $client = QueueServiceClient::fromConnectionString($connectionString);
+            $client = QueueServiceClient::fromConnectionString($connectionString, $options);
         } else {
             $accountName = $config['account_name'] ?? null;
             $accountKey = $config['account_key'] ?? null;
@@ -43,7 +47,7 @@ final class AzureStorageQueueConnector implements ConnectorInterface
                 $endpoint = new Uri("{$scheme}://{$accountName}.queue.{$endpointSuffix}");
             }
 
-            $client = new QueueServiceClient($endpoint, new StorageSharedKeyCredential($accountName, $accountKey));
+            $client = new QueueServiceClient($endpoint, new StorageSharedKeyCredential($accountName, $accountKey), $options);
         }
 
         $queueName = $config['queue'];
@@ -58,5 +62,15 @@ final class AzureStorageQueueConnector implements ConnectorInterface
         }
 
         return $queue;
+    }
+
+    private static function createClientOptions(?int $maxRetryAttempts): QueueServiceClientOptions
+    {
+        // Leave the options untouched when no limit is configured.
+        if ($maxRetryAttempts === null) {
+            return new QueueServiceClientOptions;
+        }
+
+        return new QueueServiceClientOptions(new HttpClientOptions(maxRetryAttempts: $maxRetryAttempts));
     }
 }

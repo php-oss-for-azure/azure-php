@@ -56,6 +56,19 @@ Add a connection:
 - This connector supports shared key authentication (connection string / account key) and SAS-based authentication via `connection_string`.
 - Set `create_queue => true` to automatically create the queue if it doesn't exist.
 
+## HTTP retries
+
+Only connection failures and responses with status 408, 429, 500, 502, 503 or 504 are retried, up to 5 times by default. The delay doubles after each attempt, starting at 0.8 seconds and varied randomly by up to 20%, so a request that keeps failing gives up after about 25 seconds plus the time of the attempts themselves. Set `max_retry_attempts` on the connection to change the limit:
+
+```php
+'azure' => [
+    // ...
+    'max_retry_attempts' => 3, // 0 disables retries
+],
+```
+
+This is unrelated to `retry_after` and to the number of times Laravel retries a failed job.
+
 ## Job expiration (important)
 
 Azure Storage Queues uses a *visibility timeout* to hide a message while a worker is processing it. In this connector, you configure it via `retry_after`.
