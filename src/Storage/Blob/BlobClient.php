@@ -39,6 +39,7 @@ use AzureOss\Storage\Blob\Models\StageBlockOptions;
 use AzureOss\Storage\Blob\Models\StartCopyFromUriOptions;
 use AzureOss\Storage\Blob\Models\SyncCopyFromUriOptions;
 use AzureOss\Storage\Blob\Models\UploadBlobOptions;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Requests\BlobTagsBody;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
 use AzureOss\Storage\Blob\Specialized\BlobLeaseClient;
@@ -649,6 +650,28 @@ final class BlobClient
             throw new UnableToGenerateSasException;
         }
 
+        return $this->withSas($this->sasBuilderForBlob($blobSasBuilder)->build($this->credential));
+    }
+
+    /**
+     * Generates a URI for this blob containing a user delegation SAS query string.
+     *
+     * Works with any credential: the user delegation key, not the client, signs the SAS.
+     *
+     * @throws UnableToGenerateSasException When the builder is missing required signing state.
+     */
+    public function generateUserDelegationSasUri(BlobSasBuilder $blobSasBuilder, UserDelegationKey $userDelegationKey): UriInterface
+    {
+        return $this->withSas(
+            $this->sasBuilderForBlob($blobSasBuilder)->buildWithUserDelegationKey(
+                $userDelegationKey,
+                BlobUriParserHelper::getAccountName($this->uri),
+            ),
+        );
+    }
+
+    private function sasBuilderForBlob(BlobSasBuilder $blobSasBuilder): BlobSasBuilder
+    {
         $builder = clone $blobSasBuilder;
 
         if (StorageUriParserHelper::isDevelopmentUri($this->uri)) {
@@ -659,15 +682,17 @@ final class BlobClient
         $snapshot = $existingQuery['snapshot'] ?? null;
         $versionId = $existingQuery['versionid'] ?? null;
 
-        $sas = $builder
+        return $builder
             ->setContainerName($this->containerName)
             ->setBlobName($this->blobName)
             ->setSnapshot(is_string($snapshot) ? $snapshot : null)
-            ->setBlobVersionId(is_string($versionId) ? $versionId : null)
-            ->build($this->credential);
+            ->setBlobVersionId(is_string($versionId) ? $versionId : null);
+    }
 
+    private function withSas(string $sas): UriInterface
+    {
         return $this->uri->withQuery(Query::build([
-            ...$existingQuery,
+            ...Query::parse($this->uri->getQuery()),
             ...Query::parse($sas),
         ]));
     }

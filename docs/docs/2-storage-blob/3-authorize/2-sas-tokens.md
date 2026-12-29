@@ -66,7 +66,7 @@ $blob = $container->getBlobClient('hello.txt');
 
 $content = $blob->downloadStreaming()->content->getContents();
 `}
-  generationIntro="SAS generation requires credentials that can sign SAS tokens (shared key). Token-based authentication (Entra ID) cannot generate SAS in this SDK."
+  generationIntro="A service SAS or an account SAS requires a shared key credential. With Microsoft Entra ID, generate a user delegation SAS instead."
   generationSections={[
     {
       title: 'Generate a blob SAS URL',
@@ -97,6 +97,34 @@ $containerSas = $container->generateSasUri(
     BlobSasBuilder::new()
         ->setPermissions('rl')
         ->setExpiresOn(new \\DateTimeImmutable('+15 minutes'))
+);
+`,
+    },
+    {
+      title: 'Generate a user delegation SAS URL (Microsoft Entra ID)',
+      code: `
+<?php
+
+use AzureOss\\Identity\\DefaultAzureCredential;
+use AzureOss\\Storage\\Blob\\BlobServiceClient;
+use AzureOss\\Storage\\Blob\\Sas\\BlobSasBuilder;
+use GuzzleHttp\\Psr7\\Uri;
+
+$service = new BlobServiceClient(
+    new Uri('https://{account}.blob.core.windows.net'),
+    new DefaultAzureCredential()
+);
+
+// The key can sign SAS tokens until it expires, at most seven days ahead. Reuse it rather than requesting one per SAS.
+$key = $service->getUserDelegationKey(null, new \\DateTimeImmutable('+1 hour'));
+
+$blob = $service->getContainerClient('uploads')->getBlobClient('video.mp4');
+
+$uploadSas = $blob->generateUserDelegationSasUri(
+    BlobSasBuilder::new()
+        ->setPermissions('cw')
+        ->setExpiresOn(new \\DateTimeImmutable('+15 minutes')),
+    $key
 );
 `,
     },

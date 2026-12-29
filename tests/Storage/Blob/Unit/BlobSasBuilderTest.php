@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace AzureOss\Tests\Storage\Blob\Unit;
 
 use AzureOss\Storage\Blob\Exceptions\UnableToGenerateSasException;
+use AzureOss\Storage\Blob\Models\UserDelegationKey;
 use AzureOss\Storage\Blob\Sas\BlobSasBuilder;
 use AzureOss\Storage\Blob\Sas\BlobSasPermissions;
 use AzureOss\Storage\Common\Auth\StorageSharedKeyCredential;
 use AzureOss\Storage\Common\Sas\SasIpRange;
+use AzureOss\Storage\Common\Sas\SasProtocol;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -79,6 +81,90 @@ final class BlobSasBuilderTest extends TestCase
             ->setContainerName('container')
             ->setPermissions(new BlobSasPermissions(read: true))
             ->build($this->credential);
+    }
+
+    #[Test]
+    public function user_delegation_sas_signature_matches_the_reference_sdks(): void
+    {
+        // Same key and parameters as azure-storage-blob 12.31.1 for Python, which signs RS4rRy…ei10=.
+        parse_str($this->userDelegationBuilder()->buildWithUserDelegationKey($this->userDelegationKey(), 'acct'), $query);
+
+        self::assertSame('RS4rRyRJSxRq5tQ2CSSvYoD/gHYlW5SKiMCM6o9ei10=', $query['sig'] ?? null);
+    }
+
+    #[Test]
+    public function user_delegation_sas_carries_the_key_and_no_stored_access_policy(): void
+    {
+        parse_str($this->userDelegationBuilder()->buildWithUserDelegationKey($this->userDelegationKey(), 'acct'), $query);
+
+        self::assertSame('11111111-1111-1111-1111-111111111111', $query['skoid'] ?? null);
+        self::assertSame('22222222-2222-2222-2222-222222222222', $query['sktid'] ?? null);
+        self::assertSame('2026-11-27T10:00:00Z', $query['skt'] ?? null);
+        self::assertSame('2026-11-27T11:00:00Z', $query['ske'] ?? null);
+        self::assertSame('b', $query['sks'] ?? null);
+        self::assertSame('2026-06-06', $query['skv'] ?? null);
+        self::assertSame('b', $query['sr'] ?? null);
+        self::assertSame('cw', $query['sp'] ?? null);
+        self::assertArrayNotHasKey('si', $query);
+        self::assertArrayNotHasKey('skdutid', $query);
+    }
+
+    #[Test]
+    public function user_delegation_sas_signs_the_delegated_user_tenant(): void
+    {
+        $key = $this->userDelegationKey(signedDelegatedUserTenantId: '33333333-3333-3333-3333-333333333333');
+
+        parse_str($this->userDelegationBuilder()->buildWithUserDelegationKey($key, 'acct'), $query);
+
+        self::assertSame('33333333-3333-3333-3333-333333333333', $query['skdutid'] ?? null);
+        self::assertNotSame('RS4rRyRJSxRq5tQ2CSSvYoD/gHYlW5SKiMCM6o9ei10=', $query['sig'] ?? null);
+    }
+
+    #[Test]
+    public function user_delegation_sas_rejects_a_stored_access_policy_identifier(): void
+    {
+        $this->expectException(UnableToGenerateSasException::class);
+        $this->expectExceptionMessage('A user delegation SAS cannot use a stored access policy identifier.');
+
+        $this->userDelegationBuilder()
+            ->setIdentifier('policy')
+            ->buildWithUserDelegationKey($this->userDelegationKey(), 'acct');
+    }
+
+    #[Test]
+    public function user_delegation_sas_requires_permissions(): void
+    {
+        $this->expectException(UnableToGenerateSasException::class);
+
+        BlobSasBuilder::new()
+            ->setContainerName('cont')
+            ->setExpiresOn(new \DateTimeImmutable('2026-11-27T10:15:00Z'))
+            ->buildWithUserDelegationKey($this->userDelegationKey(), 'acct');
+    }
+
+    private function userDelegationBuilder(): BlobSasBuilder
+    {
+        return BlobSasBuilder::new()
+            ->setContainerName('cont')
+            ->setBlobName('uploads/abc.mp4')
+            ->setPermissions('cw')
+            ->setExpiresOn(new \DateTimeImmutable('2026-11-27T10:15:00Z'))
+            ->setProtocol(SasProtocol::HTTPS)
+            ->setVersion('2026-06-06');
+    }
+
+    private function userDelegationKey(?string $signedDelegatedUserTenantId = null): UserDelegationKey
+    {
+        return new UserDelegationKey(
+            '11111111-1111-1111-1111-111111111111',
+            '22222222-2222-2222-2222-222222222222',
+            new \DateTimeImmutable('2026-11-27T10:00:00Z'),
+            new \DateTimeImmutable('2026-11-27T11:00:00Z'),
+            'b',
+            '2026-06-06',
+            base64_encode(str_repeat('k', 32)),
+            $signedDelegatedUserTenantId,
+        );
     }
 
     /**
