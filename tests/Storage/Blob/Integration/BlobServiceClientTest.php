@@ -164,15 +164,16 @@ final class BlobServiceClientTest extends TestCase
         ));
 
         self::assertCount(1, $deletedContainers);
-        self::assertNotNull($deletedContainers[0]->versionId);
+        $deletedVersion = $deletedContainers[0]->versionId;
+        self::assertNotNull($deletedVersion);
         self::assertNotNull($deletedContainers[0]->properties->deletedOn);
         self::assertNotNull($deletedContainers[0]->properties->remainingRetentionDays);
 
         $restored = null;
         self::assertEventually(
-            callback: function () use ($service, $containerName, $deletedContainers, &$restored): bool {
+            callback: function () use ($service, $containerName, $deletedVersion, &$restored): bool {
                 try {
-                    $restored ??= $service->undeleteBlobContainer($containerName, $deletedContainers[0]->versionId);
+                    $restored ??= $service->undeleteBlobContainer($containerName, $deletedVersion);
 
                     return $restored->exists();
                 } catch (BlobStorageException $e) {

@@ -250,7 +250,8 @@ class AzureStorageBlobAdapterTest extends TestCase
         self::assertTrue($driver->exists('temp-upload-test.txt'));
         self::assertEquals($content, $driver->get('temp-upload-test.txt'));
 
-        self::assertCount(4, $driver->allFiles());
+        $filesBeforeDelete = $driver->allFiles();
+        self::assertCount(4, $filesBeforeDelete);
         $driver->deleteDirectory('');
         self::assertCount(0, $driver->allFiles());
     }
