@@ -131,7 +131,7 @@ class ClientCertificateCredentialTest extends TestCase
     private function azureApplicationIdentity(): array
     {
         $tenantId = self::getRequiredEnvironmentVariable('AZURE_TENANT_ID');
-        $clientId = self::getRequiredEnvironmentVariable('AZURE_CLIENT_ID');
+        $clientId = self::getRequiredEnvironmentVariable('AZURE_CERTIFICATE_CLIENT_ID');
 
         return [$tenantId, $clientId];
     }

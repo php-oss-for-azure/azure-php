@@ -118,6 +118,7 @@ jobs:
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_IDENTITY_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_IDENTITY_CLIENT_ID }}
+          AZURE_CERTIFICATE_CLIENT_ID: ${{ secrets.AZURE_IDENTITY_CERTIFICATE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_IDENTITY_CLIENT_SECRET }}
         run: ./vendor/bin/pest --testsuite core --parallel --display-skipped --display-warnings --display-deprecations --coverage-cobertura coverage.xml --coverage-html coverage-html
 

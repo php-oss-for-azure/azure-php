@@ -2,12 +2,13 @@
 
 This guide explains how to set up an Azure account for the live tests of this repository, both for the `Live Azure Tests` GitHub Actions workflow and for running them locally.
 
-The workflow needs two Microsoft Entra app registrations:
+The workflow needs three Microsoft Entra app registrations:
 
 | App registration | Used for | Signs in with |
 |---|---|---|
 | Deployment identity | Creating and deleting the storage accounts of each run | GitHub's OIDC token (no secret) |
-| Test identity | The credentials the tests themselves use | Client secret, certificates and GitHub's OIDC token |
+| Test identity | The credentials the tests themselves use, with access to blob data | Client secret and GitHub's OIDC token |
+| Certificate identity | The certificate credential tests; has no access to anything | The certificate fixtures in `tests/fixtures` |
 
 The steps below use the Azure CLI. You need to be `Owner` of the subscription (to assign roles) and able to create app registrations in the tenant.
 
@@ -21,7 +22,7 @@ REPOSITORY="php-oss-for-azure/azure-php"
 ENVIRONMENT="azure-testing"
 ```
 
-Use a subscription that holds nothing else. Both identities get roles on the whole subscription, because every run creates its storage accounts in a new resource group.
+Use a subscription that holds nothing else. The deployment identity and the test identity get roles on the whole subscription, because every run creates its storage accounts in a new resource group.
 
 ### 1. Register the storage resource provider
 
@@ -55,25 +56,12 @@ az role assignment create \
 
 ### 3. Create the test identity
 
-The tests sign in as this identity in three ways: with a client secret, with the certificate fixtures in `tests/fixtures`, and with GitHub's OIDC token (workload identity).
+The tests sign in as this identity with a client secret and with GitHub's OIDC token (workload identity).
 
 ```bash
 IDENTITY_CLIENT_ID="$(az ad app create --display-name "azure-php-live-tests" --query appId -o tsv)"
 IDENTITY_OBJECT_ID="$(az ad sp create --id "${IDENTITY_CLIENT_ID}" --query id -o tsv)"
-```
 
-Upload the public certificates. The chain root and intermediate certificates do not need to be uploaded.
-
-```bash
-for name in pem-unencrypted pem-encrypted pfx-no-password pfx-password pem-chain-leaf; do
-  az ad app credential reset --id "${IDENTITY_CLIENT_ID}" --append \
-    --cert "@tests/fixtures/client-cert-${name}-public.crt"
-done
-```
-
-Add the federated credential for the workload identity test:
-
-```bash
 az ad app federated-credential create --id "${IDENTITY_CLIENT_ID}" --parameters "{
   \"name\": \"github-${ENVIRONMENT}\",
   \"issuer\": \"https://token.actions.githubusercontent.com\",
@@ -82,7 +70,7 @@ az ad app federated-credential create --id "${IDENTITY_CLIENT_ID}" --parameters 
 }"
 ```
 
-Create the client secret last, and keep `--append`: without it the command removes the certificates. The secret is printed once.
+Create the client secret. It is printed once.
 
 ```bash
 az ad app credential reset --id "${IDENTITY_CLIENT_ID}" --append \
@@ -112,9 +100,25 @@ A user delegation SAS never grants more than the identity that requested the key
 
 The role is assigned on the subscription because the storage accounts are created per run. A role assignment can take a few minutes to take effect.
 
-> **Note:** the private keys of the certificate fixtures are public in this repository. Anyone who knows the tenant ID and client ID can sign in as the test identity, so never give it access to anything but a subscription that is used for these tests alone.
+### 5. Create the certificate identity
 
-### 5. Configure GitHub
+The certificate credential tests sign in with the certificate fixtures in `tests/fixtures`. The private keys of those fixtures are public in this repository, so anyone who knows the tenant ID and client ID can sign in as the app registration that trusts them. That is why they get an app registration of their own, separate from the test identity.
+
+```bash
+CERTIFICATE_CLIENT_ID="$(az ad app create --display-name "azure-php-live-tests-certificates" --query appId -o tsv)"
+az ad sp create --id "${CERTIFICATE_CLIENT_ID}"
+
+for name in pem-unencrypted pem-encrypted pfx-no-password pfx-password pem-chain-leaf; do
+  az ad app credential reset --id "${CERTIFICATE_CLIENT_ID}" --append \
+    --cert "@tests/fixtures/client-cert-${name}-public.crt"
+done
+```
+
+The chain root and intermediate certificates do not need to be uploaded.
+
+> **Warning:** never assign this app registration a role, an API permission or membership of a group, and never upload the certificate fixtures to another app registration. A token for it must stay worthless.
+
+### 6. Configure GitHub
 
 Create an environment named `azure-testing` with required reviewers, so that a run only reaches Azure after approval. Then add these environment secrets:
 
@@ -127,6 +131,7 @@ Create an environment named `azure-testing` with required reviewers, so that a r
 | `AZURE_IDENTITY_TENANT_ID` | Tenant ID |
 | `AZURE_IDENTITY_SUBSCRIPTION_ID` | Subscription ID |
 | `AZURE_IDENTITY_CLIENT_SECRET` | Client secret of the test identity |
+| `AZURE_IDENTITY_CERTIFICATE_CLIENT_ID` | Client ID of the certificate identity |
 
 ```bash
 gh secret set AZURE_INFRA_CLIENT_ID --repo "${REPOSITORY}" --env "${ENVIRONMENT}" --body "${INFRA_CLIENT_ID}"
@@ -134,7 +139,7 @@ gh secret set AZURE_INFRA_CLIENT_ID --repo "${REPOSITORY}" --env "${ENVIRONMENT}
 
 Every approved run creates five storage accounts and a file share, and deletes them when it finishes.
 
-### 6. Run the tests locally
+### 7. Run the tests locally
 
 Deploy the templates yourself:
 
@@ -159,6 +164,10 @@ And these for the test identity:
 - `AZURE_TENANT_ID`
 - `AZURE_CLIENT_ID`
 - `AZURE_CLIENT_SECRET`
+
+And this one for the certificate identity:
+
+- `AZURE_CERTIFICATE_CLIENT_ID`
 
 To run the mounted Azure File Share tests, mount the share and set `AZURE_STORAGE_FILE_SHARE_PATH` to the mount path. Those tests expect a local path, not the share name or a connection string. On Linux, with the `file_share_storage_account_name`, `file_share_storage_account_key` and `file_share_smb_path` deployment outputs:
 
